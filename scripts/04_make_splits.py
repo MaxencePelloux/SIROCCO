@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,44 @@ from omegaconf import OmegaConf
 from sklearn.model_selection import StratifiedGroupKFold
 
 logger = logging.getLogger(__name__)
+
+
+class RareStratumWarning(UserWarning):
+    """Emitted when a stratification key has fewer members than n_splits.
+
+    A rare stratum cannot be properly distributed across CV folds, which
+    degrades the stratification guarantee and inflates inter-fold variance.
+    Users should inspect the 'rare_strata' entry in splits.qc.json for the
+    full list of offenders.
+    """
+    pass
+
+
+def audit_strata_populations(strata: pd.Series, n_splits: int) -> list[dict]:
+    """Identify composite strata with fewer members than n_splits.
+
+    Returns a list of dicts, one per rare stratum. Empty list if every
+    stratum meets the threshold.
+
+    Each dict has exactly these keys:
+        stratum (str):              the composite stratum name.
+        count (int):                number of patients in the stratum.
+        n_splits_threshold (int):   the n_splits value the count is compared to.
+        expected_per_fold (float):  count / n_splits_threshold, rounded to 2 dp;
+                                    the theoretical per-fold occupancy if the
+                                    stratum were spread evenly.
+    """
+    counts = strata.value_counts()
+    rare = counts[counts < n_splits]
+    return [
+        {
+            "stratum": str(name),
+            "count": int(c),
+            "n_splits_threshold": int(n_splits),
+            "expected_per_fold": round(float(c) / n_splits, 2),
+        }
+        for name, c in rare.items()
+    ]
 
 
 def build_strata(labels: pd.DataFrame, manifest: pd.DataFrame,
@@ -104,11 +143,23 @@ def make_splits(cfg) -> pd.DataFrame:
 
 def run_qc(splits: pd.DataFrame, labels: pd.DataFrame,
            strata: pd.Series, cfg) -> dict:
-    # `strata` is reserved for the rare-strata audit added in a follow-up
-    # commit. Kept in the signature now so downstream tests can target the
-    # stable entry point.
-    _ = strata
-    metrics = {"n_folds": cfg.splits.n_folds, "per_fold": []}
+    n_splits = cfg.splits.n_folds
+    metrics = {"n_folds": n_splits, "per_fold": []}
+
+    # Audit rare strata before the per-fold loop so the QC output exposes
+    # the list even if downstream assertions later abort.
+    rare = audit_strata_populations(strata, n_splits)
+    metrics["rare_strata"] = rare
+    for entry in rare:
+        warnings.warn(
+            f"Stratum '{entry['stratum']}' has N={entry['count']} < "
+            f"n_splits={entry['n_splits_threshold']} "
+            f"(expected {entry['expected_per_fold']} per fold). "
+            f"Stratification quality degraded.",
+            RareStratumWarning,
+            stacklevel=2,
+        )
+
     merged = splits.merge(labels, on="patient_id")
 
     for fold in range(cfg.splits.n_folds):
