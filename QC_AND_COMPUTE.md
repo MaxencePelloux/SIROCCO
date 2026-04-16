@@ -37,6 +37,18 @@ Chaque module a ses propres QC gates qui doivent tous passer avant de poursuivre
 | Déterminisme (MD5 1er embedding) | souple | égal entre runs | Reproductibilité |
 | Throughput tiles/s | souple | >50 (A6000) | Indicateur problème GPU |
 
+### Module 03.5 — Correction de batch (ComBat)
+| Gate | Type | Seuil | Justification |
+|---|---|---|---|
+| `tissue_source_site` présent dans manifest | dur | 100% | Impossible sans l'étiquette batch |
+| Existence features/{slide}.h5 | dur | 100% | Entrée manquante = pipeline cassée |
+| NaN/Inf post-correction | dur | 0 | ComBat instable si variance dégénérée |
+| Dim embedding / n_tiles par slide préservés | dur | exact | Contrat I/O module 03 |
+| AUC TSS pré-correction | souple | >0.65 | Sinon pas d'effet batch à corriger |
+| Baisse AUC TSS post-correction | souple | ≥0.10 | ComBat doit neutraliser l'essentiel du signal site |
+
+L'audit complet (macro OvR AUC par fold, distribution des TSS, nombre de tuiles par batch) est loggué dans `{paths.logs}/03_5_batch_audit.json`. Reporter pré/post AUC en supplément de tout papier basé sur TCGA.
+
 ### Module 04 — Splits
 | Gate | Type | Seuil | Justification |
 |---|---|---|---|
@@ -70,6 +82,7 @@ Chaque module a ses propres QC gates qui doivent tous passer avant de poursuivre
 | 01 Labels (m2sd) | ~30 sec | ~30 sec | pandas I/O |
 | 02 Préproc WSI | ~3h (30s/slide) | ~3h | CPU-bound, pas de gain GPU |
 | 03 Features UNI2-h | ~12h (10min/slide) | ~4h (3min/slide) | GPU, batch=128 |
+| 03.5 ComBat + audit TSS | ~5 min | ~5 min | CPU, dominé par I/O HDF5 |
 | 04 Splits | <5 sec | <5 sec | CPU |
 | 05 Training (1 model × 1 fold) | ~1.5h | ~40 min | GPU, overfit sur petite cohorte |
 | 05 Training total (3 × 5 folds) | ~22h | ~10h | - |

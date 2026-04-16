@@ -19,6 +19,7 @@ paths:
   labels: ${paths.root}/processed/labels.parquet
   wsi_cache: ${paths.root}/processed/wsi_zarr        # LazySlide WSIData outputs
   features: ${paths.root}/processed/features         # one .h5 per slide
+  features_corrected: ${paths.root}/processed/features_corrected  # ComBat-harmonized (module 03.5)
   splits: ${paths.root}/processed/splits.parquet
   models: ${paths.root}/models
   results: ${paths.root}/results
@@ -62,6 +63,15 @@ features:
   num_workers: 8
   cache_format: h5                 # h5 | zarr
   normalize_embeddings: false      # keep raw; can L2-normalize downstream
+
+# Module 03.5 — batch correction
+batch_correction:
+  enabled: true
+  batch_column: tissue_source_site   # column of the manifest giving the batch label
+  audit:
+    n_folds: 5                       # stratified CV folds for TSS-prediction audit
+    min_samples_per_class: 5         # drop TSS with fewer slides from the CV
+    n_pca_components: 50             # PCA dim before LR (keeps LR tractable on 1536-d input)
 
 # Module 04 — splits
 splits:

@@ -196,3 +196,130 @@ def test_embeddings_reject_nan():
     emb = np.random.randn(100, 1536).astype(np.float32)
     emb[0, 0] = np.nan
     assert np.isnan(emb).any()  # this is what the QC gate checks
+
+
+# ---------- Module 03.5: batch correction ----------
+
+def _synthetic_batched_data(n_features=50, n_per_batch=30, n_batches=4, seed=0):
+    """Build (features, samples) data where each batch has a location/scale shift."""
+    rng = np.random.default_rng(seed)
+    n_samples = n_per_batch * n_batches
+    # Shared biological signal (per-feature mean).
+    alpha = rng.normal(0, 1, size=(n_features, 1))
+    # Each batch adds its own shift + scale.
+    batch_labels = np.repeat(np.arange(n_batches), n_per_batch)
+    shifts = rng.normal(0, 2.0, size=(n_features, n_batches))
+    scales = rng.uniform(0.5, 2.5, size=(n_features, n_batches))
+    data = np.zeros((n_features, n_samples))
+    for b in range(n_batches):
+        mask = batch_labels == b
+        eps = rng.normal(0, 1, size=(n_features, mask.sum()))
+        data[:, mask] = alpha + shifts[:, [b]] + scales[:, [b]] * eps
+    return data, batch_labels
+
+
+def test_combat_preserves_shape():
+    from gec_morphology.batch.combat import parametric_combat
+    data, batch = _synthetic_batched_data()
+    corrected = parametric_combat(data, batch)
+    assert corrected.shape == data.shape
+    assert np.isfinite(corrected).all()
+
+
+def test_combat_single_batch_is_noop():
+    """With only one batch, ComBat cannot correct; must return data unchanged."""
+    from gec_morphology.batch.combat import parametric_combat
+    rng = np.random.default_rng(0)
+    data = rng.normal(size=(20, 50))
+    batch = np.zeros(50, dtype=int)
+    corrected = parametric_combat(data, batch)
+    np.testing.assert_allclose(corrected, data)
+
+
+def test_combat_reduces_batch_predictability():
+    """After ComBat, a linear classifier should struggle to recover batch."""
+    from gec_morphology.batch.combat import parametric_combat
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import cross_val_score
+
+    data, batch = _synthetic_batched_data(
+        n_features=40, n_per_batch=40, n_batches=4, seed=1
+    )
+    # Evaluate batch-prediction accuracy before and after, on samples x features.
+    clf = lambda: LogisticRegression(max_iter=2000, C=1.0, random_state=0)
+    acc_before = cross_val_score(clf(), data.T, batch, cv=5).mean()
+    corrected = parametric_combat(data, batch)
+    acc_after = cross_val_score(clf(), corrected.T, batch, cv=5).mean()
+    # Chance on 4 balanced classes = 0.25. We require a clear drop.
+    assert acc_before > 0.6, f"synthetic effect too weak: {acc_before:.3f}"
+    assert acc_after < acc_before - 0.15, (
+        f"ComBat did not reduce batch predictability enough: "
+        f"before={acc_before:.3f}, after={acc_after:.3f}"
+    )
+
+
+def test_combat_no_effect_on_well_mixed_data():
+    """Applying ComBat when batch labels are random and batches are large
+    should be approximately a no-op on the data distribution."""
+    from gec_morphology.batch.combat import parametric_combat
+    rng = np.random.default_rng(2)
+    n_features, n_samples = 40, 400
+    data = rng.normal(size=(n_features, n_samples))
+    # Random batch assignment — no true batch effect present.
+    batch = rng.integers(0, 4, size=n_samples)
+    corrected = parametric_combat(data, batch)
+    # Per-feature grand mean stays close; per-feature variance stays close.
+    assert np.abs(data.mean(axis=1) - corrected.mean(axis=1)).max() < 0.2
+    std_ratio = corrected.std(axis=1) / data.std(axis=1)
+    assert np.all((0.7 < std_ratio) & (std_ratio < 1.3))
+
+
+def test_combat_mismatched_batch_length_raises():
+    from gec_morphology.batch.combat import parametric_combat
+    data = np.zeros((10, 20))
+    batch = np.zeros(19)  # wrong length
+    with pytest.raises(ValueError):
+        parametric_combat(data, batch)
+
+
+def test_audit_returns_expected_keys():
+    """Audit must expose pre/post comparable structure even on degenerate input."""
+    import sys; sys.path.insert(0, "scripts")
+    # Import under the '03_5_...' filename using importlib (stem starts with digit)
+    import importlib.util
+    from pathlib import Path
+    script = Path(__file__).resolve().parent.parent / "scripts" / "03_5_batch_correction.py"
+    spec = importlib.util.spec_from_file_location("batch_correction", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    rng = np.random.default_rng(0)
+    n_slides, dim = 60, 20
+    X = rng.normal(size=(n_slides, dim))
+    # 4 balanced TSS classes, 15 slides each
+    tss = np.array(["AA", "BB", "CC", "DD"]).repeat(15)
+    result = mod.audit_tss_prediction(
+        X, tss, n_folds=3, seed=42, min_per_class=5, n_pca_components=10
+    )
+    assert "macro_auc" in result
+    assert "per_fold_auc" in result
+    assert result["n_slides_total"] == n_slides
+    assert result["n_classes_in_cv"] == 4
+
+
+def test_audit_bails_out_gracefully_on_rare_classes():
+    """If every class has only 1-2 slides, audit must return None, not raise."""
+    import importlib.util
+    from pathlib import Path
+    script = Path(__file__).resolve().parent.parent / "scripts" / "03_5_batch_correction.py"
+    spec = importlib.util.spec_from_file_location("batch_correction", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    X = np.random.randn(6, 20)
+    tss = np.array(["A", "B", "C", "D", "E", "F"])  # 6 classes, 1 slide each
+    result = mod.audit_tss_prediction(
+        X, tss, n_folds=5, seed=0, min_per_class=5
+    )
+    assert result["macro_auc"] is None
+    assert "note" in result
