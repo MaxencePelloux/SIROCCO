@@ -80,8 +80,11 @@ def preprocess_one(slide_row: pd.Series, cfg) -> dict:
         background_fraction=1.0 - cfg.preprocessing.tissue_detection.min_tissue_fraction,
     )
 
-    # Extract tile coordinates and basic metadata from WSIData
-    tiles_df = wsi.sdata["tiles"].compute() if hasattr(wsi.sdata["tiles"], "compute") else pd.DataFrame(wsi.sdata["tiles"])
+    # Extract tile coordinates and basic metadata from WSIData.
+    # lazyslide >= 0.10 removed the `.sdata` accessor; tiles (with geometry)
+    # now live under the `shapes` property directly on the WSIData object.
+    tiles = wsi.shapes["tiles"]
+    tiles_df = tiles.compute() if hasattr(tiles, "compute") else pd.DataFrame(tiles)
     # Normalize column names — LazySlide uses 'x', 'y' for tile origin
     if "x" not in tiles_df.columns and "geometry" in tiles_df.columns:
         tiles_df["x"] = tiles_df.geometry.apply(lambda g: g.bounds[0])
