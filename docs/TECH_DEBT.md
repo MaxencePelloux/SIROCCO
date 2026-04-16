@@ -6,6 +6,22 @@ Items identified during development, tracked with a trigger ("when to fix") rath
 
 - [ ] **B4** — Strengthen patient leakage check in `run_qc`. Current check uses `train_mask.sum() + val_mask.sum() == len(merged)`; replace with set-intersection check identical to `test_no_patient_leakage_across_folds`. The strong guarantee should live in production code, not only in the test suite.
 - [ ] **B5** — Audit dropped patients in `make_splits`. Add `metrics["dropped_patients"] = {"only_in_labels": N, "only_in_manifest": M, "excluded_by_slide_type": K, "excluded_by_sample_type": L}` to the QC output so that patient exclusions are traceable post-hoc.
+- [ ] **B15** — `run_qc` in `02_preprocess_wsi.py` crashes with `KeyError: 'n_tiles'` when all slides fail (empty summaries list after filtering `error` entries). Fixed by guarding the empty case; the same pattern should be audited across all `run_qc` functions in other modules for robustness to degenerate inputs.
+- [ ] **B16** — `make smoke` uses `--limit 10` which picks the first 10 alphabetical DX tumor slides found in the manifest, ignoring the stratified selection produced by `scripts/utils/sample_smoke_manifest.py`. When the full cohort download runs in parallel, the smoke no longer exercises the intended TSS × GEC stratification. Adapt smoke target to accept a slide_id allowlist derived from `gdc_manifest_smoke.txt`.
+- [ ] **B17 (BLOCKING for full TCGA-COAD run)** — `lazyslide 0.10.1` does not apply `target_mpp` during tiling: warnings "mpp is not available, use level X" appear for every slide, and tiles are extracted at the native pyramid level 0 (typically 0.25 MPP = 40x) instead of the configured `target_mpp: 0.5` (20x equivalent).
+
+   Our code reads MPP correctly via `wsi.properties.mpp`, but lazyslide's internal tiling (`_tissue.py:259`, `core.py:643`) uses a separate state that is not populated by `open_wsi`.
+
+   Impact:
+   - Intra-study coherence: preserved (all slides fall back to level 0, same effective MPP within TCGA-COAD).
+   - Cross-cohort coherence: BROKEN if CHUGA validation uses a scanner with different native MPP (e.g., Hamamatsu at 0.23 vs Aperio at 0.25). Feature comparability would be compromised.
+
+   Must fix before full training run. Options:
+   1. Upstream fix in lazyslide 0.10.2+ (preferred, monitor releases).
+   2. Workaround: bypass lazyslide tiling, implement custom tiler reading MPP via openslide directly.
+   3. Pin lazyslide to 0.9.x if 0.9.x applied target_mpp correctly (to verify).
+
+   Currently accepted for smoke validation (infrastructure only, not for methodological results).
 
 ## Before CHUGA external validation
 
