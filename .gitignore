@@ -1,0 +1,234 @@
+# ============================================================================
+# Data & outputs — NEVER commit raw data, models, or intermediate artifacts
+# ============================================================================
+
+# Raw WSI data (gigabytes, not version-controlled)
+*.svs
+*.tif
+*.tiff
+*.ndpi
+*.mrxs
+*.scn
+*.vms
+*.vmu
+*.bif
+
+# Processed pathology outputs
+*.zarr/
+*.h5
+*.hdf5
+/data/
+/raw/
+/processed/
+/results/
+/models/
+/logs/
+/checkpoints/
+/outputs/
+/cache/
+
+# Pipeline-specific artifacts (per default.yaml paths)
+gec_morphology_data/
+wsi_cache/
+features/
+
+# Expression data & labels (may contain patient identifiers)
+*.fpkm.tsv
+*_expression.tsv
+labels.parquet
+labels_katia*.tsv
+labels_*.csv
+
+# QC reports may contain patient IDs
+*.qc.json
+
+# ============================================================================
+# Python
+# ============================================================================
+
+# Byte-compiled / optimized
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+.env/
+pyvenv.cfg
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# ============================================================================
+# ML / DL specific
+# ============================================================================
+
+# Model checkpoints
+*.ckpt
+*.pth
+*.pt
+*.safetensors
+*.bin
+
+# TensorBoard / W&B / MLflow
+runs/
+wandb/
+mlruns/
+lightning_logs/
+.neptune/
+
+# HuggingFace cache (can be huge)
+.cache/huggingface/
+~/.cache/huggingface/
+
+# PyTorch
+.torch/
+
+# ============================================================================
+# Jupyter / IPython
+# ============================================================================
+
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+profile_default/
+ipython_config.py
+
+# Notebooks with outputs — commit cleaned versions only
+# Uncomment the line below if you want to ignore all notebooks:
+# *.ipynb
+
+# ============================================================================
+# IDEs & editors
+# ============================================================================
+
+# VSCode
+.vscode/
+*.code-workspace
+
+# PyCharm / IntelliJ
+.idea/
+*.iml
+*.iws
+
+# Sublime
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+.netrwhist
+
+# Emacs
+\#*\#
+.\#*
+
+# ============================================================================
+# OS
+# ============================================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Linux
+.directory
+.Trash-*
+
+# ============================================================================
+# Secrets & credentials
+# ============================================================================
+
+# API tokens, HF tokens, GDC tokens — NEVER commit
+.env
+.env.local
+.env.*.local
+*.token
+gdc-user-token.txt
+hf_token.txt
+*_credentials.json
+*_secrets.yaml
+
+# SSH keys
+*.pem
+*.key
+id_rsa*
+
+# ============================================================================
+# Compute / cluster artifacts
+# ============================================================================
+
+# SLURM
+slurm-*.out
+*.sbatch.log
+
+# Temp / scratch
+tmp/
+temp/
+scratch/
+*.tmp
+
+# ============================================================================
+# Documentation build
+# ============================================================================
+
+docs/_build/
+docs/_static/
+docs/_templates/
+site/
+
+# ============================================================================
+# Project-specific — safe to commit the config TEMPLATE, not local overrides
+# ============================================================================
+
+config/local.yaml
+config/*.local.yaml
+config/personal_*.yaml

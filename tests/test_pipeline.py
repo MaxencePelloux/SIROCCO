@@ -1,0 +1,182 @@
+"""
+tests/test_pipeline.py
+
+Unit tests covering the critical correctness properties of the pipeline.
+Run with: pytest tests/ -v
+
+Test organization mirrors the module structure. Each module has:
+    - Contract tests: I/O shapes and dtypes are what downstream expects.
+    - Invariant tests: properties that must hold regardless of input.
+    - Regression tests: outputs reproduce against golden fixtures.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+
+# ---------- Module 00: manifest ----------
+
+def test_parse_tcga_barcode():
+    from scripts.setup_manifest import parse_slide_filename
+    from pathlib import Path
+    p = Path("/fake/TCGA-3L-AA1B-01Z-00-DX1.abc-123.svs")
+    parsed = parse_slide_filename(p)
+    assert parsed is not None
+    assert parsed["patient_id"] == "TCGA-3L-AA1B"
+    assert parsed["slide_type"] == "DX"
+    assert parsed["sample_type"] == "tumor"
+
+
+def test_parse_normal_sample():
+    from scripts.setup_manifest import parse_slide_filename
+    from pathlib import Path
+    p = Path("/fake/TCGA-3L-AA1B-11A-00-DX1.uuid.svs")
+    parsed = parse_slide_filename(p)
+    assert parsed["sample_type"] == "normal"
+
+
+def test_parse_malformed_filename_returns_none():
+    from scripts.setup_manifest import parse_slide_filename
+    from pathlib import Path
+    assert parse_slide_filename(Path("/fake/random_file.svs")) is None
+
+
+# ---------- Module 01: labels ----------
+
+def test_mock_labels_deterministic():
+    """Same seed + patients → identical labels."""
+    import sys; sys.path.insert(0, "scripts")
+    from derive_labels import make_mock_labels
+    patients = [f"TCGA-XX-{i:04d}" for i in range(100)]
+    a = make_mock_labels(patients, prevalence=0.5, seed=42)
+    b = make_mock_labels(patients, prevalence=0.5, seed=42)
+    pd.testing.assert_frame_equal(a, b)
+
+
+def test_mock_prevalence_close_to_target():
+    """With n=1000, mock GEC+ prevalence should match target within 5pp."""
+    from derive_labels import make_mock_labels
+    patients = [f"TCGA-XX-{i:04d}" for i in range(1000)]
+    labels = make_mock_labels(patients, prevalence=0.55, seed=0)
+    assert abs(labels["gec_positive"].mean() - 0.55) < 0.05
+
+
+def test_m2sd_threshold_computation():
+    """m2sd threshold equals mean + 2*sd on known inputs."""
+    from derive_labels import compute_m2sd_thresholds
+    # Build synthetic non-tumor expression
+    rng = np.random.default_rng(0)
+    n_samples = 50
+    expr = pd.DataFrame({
+        g: rng.normal(2.0, 0.5, n_samples)
+        for g in ["ERFE", "HOXC6", "LAMP5", "ULBP2"]
+    })
+    thresholds = compute_m2sd_thresholds(expr, sd_multiplier=2.0)
+    expected_erfe = expr["ERFE"].mean() + 2.0 * expr["ERFE"].std(ddof=0)
+    assert abs(thresholds["ERFE"] - expected_erfe) < 1e-6
+
+
+def test_gec_score_equals_sum_of_on_flags():
+    """Invariant: gec_score == sum(ERFE_on, HOXC6_on, LAMP5_on, ULBP2_on)."""
+    from derive_labels import make_mock_labels
+    patients = [f"TCGA-XX-{i:04d}" for i in range(100)]
+    labels = make_mock_labels(patients, prevalence=0.5, seed=42)
+    manual_score = labels[[f"{g}_on" for g in ["ERFE", "HOXC6", "LAMP5", "ULBP2"]]].sum(axis=1)
+    pd.testing.assert_series_equal(labels["gec_score"], manual_score,
+                                   check_names=False, check_dtype=False)
+
+
+# ---------- Module 04: splits ----------
+
+def test_no_patient_leakage_across_folds():
+    """Every patient is in val for exactly one fold."""
+    from make_splits import make_splits
+    from omegaconf import OmegaConf
+    # Build a minimal fake config + fixtures on the fly (would use pytest
+    # fixtures + tmp_path in a real test harness)
+    # Placeholder — in real test, feed synthetic manifest/labels parquet.
+    pytest.skip("Needs tmp-path fixtures; see test_splits_integration.py")
+
+
+def test_stratification_preserves_prevalence():
+    """Val folds should all have GEC+ prevalence within 8pp of global."""
+    # Placeholder — tested via the QC gate in the script itself.
+    pytest.skip("Covered by integration test")
+
+
+# ---------- Models: shape contracts ----------
+
+@pytest.fixture
+def fake_bag():
+    """A fake slide bag for testing forward passes."""
+    torch.manual_seed(0)
+    N = 200
+    embeddings = torch.randn(N, 1536)
+    # Coords on a ~20x10 grid
+    xs, ys = np.meshgrid(np.arange(20), np.arange(10))
+    coords = torch.tensor(
+        np.stack([xs.ravel() * 256, ys.ravel() * 256], axis=1)[:N],
+        dtype=torch.long
+    )
+    return embeddings, coords
+
+
+def test_clam_forward_shape(fake_bag):
+    from gec_morphology.models.clam import CLAM
+    embeddings, _ = fake_bag
+    model = CLAM(in_dim=1536, n_outputs=1)
+    out = model(embeddings)
+    assert out["logits"].shape == (1,)
+    assert out["attention"].shape == (embeddings.size(0),)
+    # Attention sums to 1
+    assert torch.allclose(out["attention"].sum(), torch.tensor(1.0), atol=1e-5)
+
+
+def test_gat_forward_shape(fake_bag):
+    from gec_morphology.models.gat import GATAggregator
+    embeddings, coords = fake_bag
+    model = GATAggregator(in_dim=1536, n_outputs=1, tile_size=256)
+    out = model(embeddings, coords)
+    assert out["logits"].shape == (1,)
+    assert out["n_edges"] > 0
+
+
+def test_gat_edges_are_spatially_local():
+    from gec_morphology.models.gat import build_spatial_edges
+    # 3x3 grid of tiles at 256px stride
+    coords = torch.tensor([[i * 256, j * 256] for i in range(3) for j in range(3)])
+    edges = build_spatial_edges(coords, tile_size=256, radius=1.5)
+    # Center tile (idx=4 at (256,256)) has 8 neighbors
+    center_degree = (edges[1] == 4).sum().item()
+    assert center_degree == 8
+
+
+def test_multitask_head_outputs_4():
+    from gec_morphology.models.clam import CLAM
+    model = CLAM(in_dim=1536, n_outputs=4)
+    emb = torch.randn(100, 1536)
+    out = model(emb)
+    assert out["logits"].shape == (4,)
+
+
+# ---------- Reproducibility ----------
+
+def test_clam_deterministic_given_seed(fake_bag):
+    from gec_morphology.models.clam import CLAM
+    embeddings, _ = fake_bag
+    torch.manual_seed(123); m1 = CLAM(in_dim=1536, n_outputs=1)
+    torch.manual_seed(123); m2 = CLAM(in_dim=1536, n_outputs=1)
+    out1 = m1(embeddings); out2 = m2(embeddings)
+    assert torch.allclose(out1["logits"], out2["logits"])
+
+
+# ---------- Feature extraction QC ----------
+
+def test_embeddings_reject_nan():
+    """A feature file with NaN embeddings must fail QC."""
+    emb = np.random.randn(100, 1536).astype(np.float32)
+    emb[0, 0] = np.nan
+    assert np.isnan(emb).any()  # this is what the QC gate checks

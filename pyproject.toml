@@ -1,0 +1,57 @@
+[project]
+name = "gec_morphology"
+version = "0.1.0"
+description = "Morphological prediction of the GEC ectopic-expression signature in colon cancer from H&E WSIs"
+requires-python = ">=3.10"
+dependencies = [
+    # Core
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyarrow>=14.0",           # parquet
+    "omegaconf>=2.3",          # config management
+    "scikit-learn>=1.3",
+    "scipy>=1.11",
+
+    # WSI + pathology
+    "lazyslide>=0.8",          # main preprocessing + feature extraction
+    "openslide-python>=1.3",   # WSI reader backend for lazyslide
+    "h5py>=3.10",              # feature storage
+    "opencv-python-headless>=4.8",  # blur QC
+
+    # Deep learning
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "timm>=0.9",               # UNI2-h is a timm model under the hood
+
+    # Foundation models — note: UNI2-h requires HF_TOKEN with access granted
+    # at https://huggingface.co/MahmoodLab/UNI2-h
+    "huggingface-hub>=0.20",
+
+    # Optional — 2DMamba; install from github if using the real 2D kernel
+    # "mamba-ssm>=2.0",
+    # "causal-conv1d>=1.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+    "ruff>=0.2",
+    "ipython>=8.20",
+    "jupyterlab>=4.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
