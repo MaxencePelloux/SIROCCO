@@ -178,7 +178,15 @@ def main():
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     gdc = pd.read_csv(args.gdc_manifest, sep="\t")
-    labels = pd.read_parquet(args.labels)
+    # Accept either a labels.parquet (post-01_derive_labels) or the raw IAB TSV
+    # (pre-pipeline). The TSV is one row per id_sample; aggregate to one row
+    # per patient via OR on gec_score >= 1.
+    if args.labels.suffix == ".tsv":
+        raw = pd.read_csv(args.labels, sep="\t")
+        raw["gec_positive"] = raw["gec_score"] >= 1
+        labels = raw.groupby("patient_id", as_index=False)["gec_positive"].any()
+    else:
+        labels = pd.read_parquet(args.labels)
     subset = sample_smoke(
         gdc, labels,
         n_total=args.n_total,
