@@ -8,6 +8,7 @@ dependencies = [
     "numpy>=1.26",
     "pandas>=2.1",
     "pyarrow>=14.0",           # parquet
+    "openpyxl>=3.1",           # xlsx reader for IAB external labels
     "omegaconf>=2.3",          # config management
     "scikit-learn>=1.3",
     "scipy>=1.11",

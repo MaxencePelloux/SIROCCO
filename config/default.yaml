@@ -27,7 +27,7 @@ paths:
 
 # Module 01 — labels
 labels:
-  source: mock                     # mock | m2sd_from_expression | prebuilt_table
+  source: iab_xlsx                 # iab_xlsx | mock | m2sd_from_expression | prebuilt_table
   genes: [ERFE, HOXC6, LAMP5, ULBP2]
   mock:
     prevalence_gec_positive: 0.55  # typical GEC+ prevalence from thesis
@@ -40,6 +40,11 @@ labels:
   prebuilt:
     # Only used when source == prebuilt_table (e.g. file from Katia)
     table_path: ${paths.root}/raw/labels/gec_labels_katia.tsv
+  iab_xlsx:
+    # Only used when source == iab_xlsx. The TSV is produced by
+    # scripts/utils/convert_iab_xlsx.py from the IAB-provided xlsx.
+    tsv_path: ${paths.root}/raw/labels/gec_labels_iab_normalized.tsv
+    aggregation: max               # max (only mode implemented; first_01a / keep_all reserved)
 
 # Module 02 — preprocessing
 preprocessing:

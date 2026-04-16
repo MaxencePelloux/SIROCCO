@@ -1,7 +1,7 @@
 """
 scripts/01_derive_labels.py
 
-Produce the GEC label table. Three supported sources:
+Produce the GEC label table. Four supported sources:
 
     1. mock — deterministic synthetic labels stratified on patient_id, for
        developing/testing the pipeline end-to-end before real labels arrive.
@@ -10,6 +10,12 @@ Produce the GEC label table. Three supported sources:
        Threshold per gene = mean(non_tumor) + 2 * sd(non_tumor) on
        log2(1+FPKM). Gene = ON if tumor sample exceeds threshold.
     3. prebuilt_table — load a pre-computed labels TSV (e.g. from Katia).
+    4. iab_xlsx — load the IAB Grenoble GEC labels (TCGA-COAD-FPKM, 398
+       samples) from the normalized TSV produced by
+       scripts/utils/convert_iab_xlsx.py. Aggregates sample-level rows to
+       patient-level via per-gene max (a gene is ON for the patient if ON
+       in any sample). Survival columns propagated from the
+       latest-alphabetical sample id (proxy for most recent vial).
 
 Usage:
     python scripts/01_derive_labels.py --config config/tcga_coad.yaml
@@ -18,7 +24,9 @@ Contract:
     Output: labels.parquet with columns
         patient_id, ERFE_on, HOXC6_on, LAMP5_on, ULBP2_on,
         gec_score (0-4), gec_positive (bool), label_source (str),
-        threshold_ERFE, threshold_HOXC6, ... (when m2sd)
+        os_months (float, nullable — present for iab_xlsx),
+        os_censor (Int64, nullable — present for iab_xlsx),
+        threshold_ERFE, threshold_HOXC6, ... (when m2sd).
 
 QC gates:
     1. Label coverage: every tumor patient in the manifest has a label.
@@ -159,6 +167,104 @@ def load_prebuilt(cfg) -> pd.DataFrame:
     return df
 
 
+# ---------- Source 4: IAB xlsx (via normalized TSV) ----------
+
+# Label source identifier — bumped when the upstream xlsx is replaced so
+# downstream model artifacts can be traced back to the exact label vintage.
+IAB_LABEL_SOURCE_TAG = "iab_xlsx_2026_04_16"
+
+
+def load_iab_xlsx(cfg) -> pd.DataFrame:
+    """Load IAB-provided GEC labels from normalized TSV; aggregate to patient.
+
+    Aggregation rule: per-gene max across the patient's samples — i.e. a
+    gene counts as ON for the patient if it is ON in ANY sample. This
+    mirrors the m2sd philosophy (ectopic expression in any tumor portion is
+    informative) and is the convention used in the Spinelli thesis.
+
+    Score is recomputed from the AGGREGATED gene flags, not by taking the
+    max sample-level score. Counter-example to motivate this: patient with
+    sample A (ERFE=1 only, score=1) and sample B (HOXC6=1 only, score=1)
+    aggregates to ERFE=1, HOXC6=1, score=2 — not max(1,1)=1.
+
+    Survival propagation: when multiple samples exist, take os_months /
+    os_censor from the sample with the alphabetically-largest id_sample
+    (e.g. '01B' wins over '01A'). Heuristic — TCGA vial codes increment
+    over time, so the later vial typically carries the longer follow-up.
+    """
+    tsv_path = Path(cfg.labels.iab_xlsx.tsv_path)
+    if not tsv_path.exists():
+        raise FileNotFoundError(
+            f"IAB labels TSV not found at {tsv_path}.\n"
+            f"Run first:\n"
+            f"  python scripts/utils/convert_iab_xlsx.py \\\n"
+            f"      --input <path>/raw/labels/<your_xlsx>.xlsx \\\n"
+            f"      --output {tsv_path}\n"
+            f"Or switch to a different labels.source ('mock' for synthetic, "
+            f"'m2sd_from_expression' for FPKM-derived) in your config."
+        )
+    logger.info(f"Loading IAB labels from {tsv_path}")
+    df = pd.read_csv(tsv_path, sep="\t")
+
+    aggregation = cfg.labels.iab_xlsx.aggregation
+    if aggregation != "max":
+        # `first_01a` and `keep_all` are reserved for future use — fail
+        # explicitly so a stale config doesn't silently fall through.
+        raise NotImplementedError(
+            f"labels.iab_xlsx.aggregation={aggregation!r} is not implemented; "
+            f"only 'max' is supported in this version."
+        )
+
+    gene_flag_cols = [f"{g}_on" for g in GEC_GENES]
+    missing = [c for c in ["patient_id", "id_sample", *gene_flag_cols] if c not in df.columns]
+    if missing:
+        raise ValueError(
+            f"Normalized TSV {tsv_path} is missing columns: {missing}. "
+            "Re-run scripts/utils/convert_iab_xlsx.py against the source xlsx."
+        )
+
+    # Coerce gene flag columns to bool. The TSV writes them as int 0/1
+    # (round-trip safe), so cast via int -> bool.
+    for c in gene_flag_cols:
+        df[c] = df[c].astype(int).astype(bool)
+
+    n_samples = len(df)
+    n_patients = int(df["patient_id"].nunique())
+    multi_counts = df.groupby("patient_id").size()
+    n_multi = int((multi_counts > 1).sum())
+    logger.info(
+        f"  {n_samples} samples -> {n_patients} patients "
+        f"({n_multi} have >1 sample, aggregated by max per gene)"
+    )
+
+    # Per-gene OR aggregation -> patient level.
+    agg = (
+        df.groupby("patient_id")[gene_flag_cols]
+        .max()
+        .reset_index()
+    )
+    # Recompute score and positivity from aggregated flags.
+    agg["gec_score"] = agg[gene_flag_cols].sum(axis=1).astype(int)
+    agg["gec_positive"] = agg["gec_score"] >= 1
+
+    # Survival: latest-alphabetical id_sample wins per patient.
+    survival_cols = [c for c in ("os_months", "os_censor") if c in df.columns]
+    if survival_cols:
+        latest = (
+            df.sort_values("id_sample", ascending=False)
+            .drop_duplicates("patient_id")
+            [["patient_id", *survival_cols]]
+        )
+        agg = agg.merge(latest, on="patient_id", how="left")
+        if "os_censor" in agg.columns:
+            # Nullable int — stays NaN for patients without survival rather
+            # than coercing to 0.
+            agg["os_censor"] = agg["os_censor"].astype("Int64")
+
+    agg["label_source"] = IAB_LABEL_SOURCE_TAG
+    return agg
+
+
 # ---------- QC ----------
 
 def run_qc(labels: pd.DataFrame, manifest: pd.DataFrame) -> dict:
@@ -226,6 +332,8 @@ def main():
         labels = make_m2sd_labels(cfg, manifest)
     elif source == "prebuilt_table":
         labels = load_prebuilt(cfg)
+    elif source == "iab_xlsx":
+        labels = load_iab_xlsx(cfg)
     else:
         raise ValueError(f"Unknown labels.source: {source}")
 

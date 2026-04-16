@@ -105,6 +105,192 @@ def test_gec_score_equals_sum_of_on_flags():
                                    check_names=False, check_dtype=False)
 
 
+# ---------- Module 01: IAB labels source ----------
+
+def _import_iab_converter():
+    """Import scripts/utils/convert_iab_xlsx.py via importlib (path-robust)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "utils" / "convert_iab_xlsx.py"
+    )
+    spec = importlib.util.spec_from_file_location("convert_iab_xlsx", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _import_derive_labels():
+    """Import scripts/01_derive_labels.py (leading digit -> importlib)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "01_derive_labels.py"
+    )
+    spec = importlib.util.spec_from_file_location("derive_labels", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_iab_synthetic_df(n_rows=10, seed=0, with_violation=None):
+    """Build a synthetic IAB DataFrame matching the xlsx schema."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for i in range(n_rows):
+        patient = f"TCGA-XX-{i:04d}"
+        sample = f"{patient}-01A"
+        flags = rng.integers(0, 2, size=4)
+        score = int(flags.sum())
+        rows.append({
+            "id_sample": sample,
+            "dataset": "TCGA-COAD-FPKM",
+            "ERFE": int(flags[0]),
+            "HOXC6": int(flags[1]),
+            "LAMP5": int(flags[2]),
+            "ULBP2": int(flags[3]),
+            "GEC": score,
+            "prognosis_group": "GEC1-4" if score >= 1 else "GEC0",
+            "os_months": float(rng.uniform(1, 100)),
+            "os_censor": int(rng.integers(0, 2)),
+        })
+    df = pd.DataFrame(rows)
+    if with_violation == "score":
+        # Make GEC inconsistent with the gene flags.
+        df.loc[0, "GEC"] = 99
+    elif with_violation == "prognosis":
+        df.loc[0, "prognosis_group"] = "WRONG_LABEL"
+    elif with_violation == "gene_value":
+        df.loc[0, "ERFE"] = 5
+    elif with_violation == "censor":
+        df.loc[0, "os_censor"] = 7
+    return df
+
+
+def test_iab_score_invariant():
+    """Converter rejects rows where GEC != sum(gene flags)."""
+    mod = _import_iab_converter()
+    good = _make_iab_synthetic_df(n_rows=10, seed=1)
+    mod.validate_iab_dataframe(good)  # must not raise
+    bad = _make_iab_synthetic_df(n_rows=10, seed=1, with_violation="score")
+    with pytest.raises(ValueError, match="GEC score mismatch"):
+        mod.validate_iab_dataframe(bad)
+
+
+def test_iab_prognosis_group_invariant():
+    """Converter rejects rows where prognosis_group is inconsistent with GEC."""
+    mod = _import_iab_converter()
+    bad = _make_iab_synthetic_df(n_rows=10, seed=2, with_violation="prognosis")
+    with pytest.raises(ValueError, match="prognosis_group"):
+        mod.validate_iab_dataframe(bad)
+
+
+def test_iab_max_aggregation_multi_sample(tmp_path):
+    """Per-gene max OR aggregation across multiple samples per patient."""
+    from omegaconf import OmegaConf
+    mod = _import_derive_labels()
+    rows = [
+        {"id_sample": "TCGA-XX-0001-01A", "patient_id": "TCGA-XX-0001",
+         "ERFE_on": 1, "HOXC6_on": 0, "LAMP5_on": 0, "ULBP2_on": 0,
+         "gec_score": 1, "os_months": 10.0, "os_censor": 0},
+        {"id_sample": "TCGA-XX-0001-01B", "patient_id": "TCGA-XX-0001",
+         "ERFE_on": 0, "HOXC6_on": 1, "LAMP5_on": 0, "ULBP2_on": 0,
+         "gec_score": 1, "os_months": 12.0, "os_censor": 1},
+    ]
+    tsv = tmp_path / "labels.tsv"
+    pd.DataFrame(rows).to_csv(tsv, sep="\t", index=False)
+    cfg = OmegaConf.create({
+        "labels": {"iab_xlsx": {"tsv_path": str(tsv), "aggregation": "max"}}
+    })
+    out = mod.load_iab_xlsx(cfg)
+    assert len(out) == 1
+    row = out.iloc[0]
+    assert bool(row["ERFE_on"]) is True
+    assert bool(row["HOXC6_on"]) is True
+    assert bool(row["LAMP5_on"]) is False
+    assert bool(row["ULBP2_on"]) is False
+    # Score recomputed from aggregated flags (not max of sample scores).
+    assert int(row["gec_score"]) == 2
+    assert bool(row["gec_positive"]) is True
+    assert row["label_source"] == "iab_xlsx_2026_04_16"
+
+
+def test_iab_survival_propagation(tmp_path):
+    """Multi-sample patient -> survival from id_sample max alphabetical."""
+    from omegaconf import OmegaConf
+    mod = _import_derive_labels()
+    rows = [
+        {"id_sample": "TCGA-XX-0001-01A", "patient_id": "TCGA-XX-0001",
+         "ERFE_on": 0, "HOXC6_on": 0, "LAMP5_on": 0, "ULBP2_on": 0,
+         "gec_score": 0, "os_months": 10.0, "os_censor": 0},
+        {"id_sample": "TCGA-XX-0001-01B", "patient_id": "TCGA-XX-0001",
+         "ERFE_on": 0, "HOXC6_on": 0, "LAMP5_on": 0, "ULBP2_on": 0,
+         "gec_score": 0, "os_months": 25.0, "os_censor": 1},
+    ]
+    tsv = tmp_path / "labels.tsv"
+    pd.DataFrame(rows).to_csv(tsv, sep="\t", index=False)
+    cfg = OmegaConf.create({
+        "labels": {"iab_xlsx": {"tsv_path": str(tsv), "aggregation": "max"}}
+    })
+    out = mod.load_iab_xlsx(cfg)
+    assert len(out) == 1
+    # 01B > 01A alphabetically -> 25.0 wins.
+    assert float(out.iloc[0]["os_months"]) == 25.0
+    assert int(out.iloc[0]["os_censor"]) == 1
+
+
+def test_iab_prevalence_sanity(tmp_path):
+    """Synthetic data reproducing observed IAB prevalences -> QC stays in band."""
+    from omegaconf import OmegaConf
+    mod = _import_derive_labels()
+    # Reproduce observed prevalences (ERFE 30%, HOXC6 28%, LAMP5 24%, ULBP2 53%).
+    rng = np.random.default_rng(42)
+    n = 400
+    rows = []
+    for i in range(n):
+        flags = {
+            "ERFE_on": int(rng.random() < 0.30),
+            "HOXC6_on": int(rng.random() < 0.28),
+            "LAMP5_on": int(rng.random() < 0.24),
+            "ULBP2_on": int(rng.random() < 0.53),
+        }
+        score = sum(flags.values())
+        rows.append({
+            "id_sample": f"TCGA-XX-{i:04d}-01A",
+            "patient_id": f"TCGA-XX-{i:04d}",
+            **flags,
+            "gec_score": score,
+            "os_months": float(rng.uniform(1, 100)),
+            "os_censor": int(rng.integers(0, 2)),
+        })
+    tsv = tmp_path / "labels.tsv"
+    pd.DataFrame(rows).to_csv(tsv, sep="\t", index=False)
+    cfg = OmegaConf.create({
+        "labels": {"iab_xlsx": {"tsv_path": str(tsv), "aggregation": "max"}}
+    })
+    labels = mod.load_iab_xlsx(cfg)
+
+    manifest = pd.DataFrame({
+        "patient_id": [f"TCGA-XX-{i:04d}" for i in range(n)],
+        "slide_id": [f"TCGA-XX-{i:04d}-01Z-00-DX1" for i in range(n)],
+        "sample_type": "tumor",
+        "slide_type": "DX",
+    })
+    metrics = mod.run_qc(labels, manifest)
+
+    # Per-gene prevalence within ±7pp of target.
+    assert abs(metrics["prevalence_ERFE"] - 0.30) < 0.07
+    assert abs(metrics["prevalence_ULBP2"] - 0.53) < 0.07
+    # Observed GEC+ prevalence in the IAB cohort is 0.724.
+    # With the independence assumption used here it would be ~0.82 — accept
+    # a wide band rather than overfitting to the empirical correlation.
+    assert 0.65 <= metrics["prevalence_gec_positive"] <= 0.90
+    # Coverage of tumor patients should be 100% (manifest matches labels).
+    assert metrics["coverage_tumor_patients"] == 1.0
+
+
 # ---------- Module 04: splits ----------
 
 def test_no_patient_leakage_across_folds():

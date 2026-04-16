@@ -77,7 +77,14 @@ pip install -e ".[dev]"
 cp config/default.yaml config/tcga_coad.yaml
 # Set paths.root, features.model, labels.source, etc.
 
-# 3. Run the full pipeline with mock labels (validates infrastructure)
+# 2.5. If using iab_xlsx labels (default for TCGA-COAD), convert the
+#      IAB-provided xlsx to the normalized TSV that 01_derive_labels reads.
+#      Skip this step if labels.source is set to 'mock' or 'm2sd_from_expression'.
+python scripts/utils/convert_iab_xlsx.py \
+    --input  <paths.root>/raw/labels/<iab_filename>.xlsx \
+    --output <paths.root>/raw/labels/gec_labels_iab_normalized.tsv
+
+# 3. Run the full pipeline (validates infrastructure end-to-end)
 make pipeline CONFIG=config/tcga_coad.yaml
 
 # Or step by step:
@@ -104,10 +111,11 @@ Authorized users can download via the `gdc-client` using a manifest exported fro
 
 ### GEC labels
 
-The GEC signature thresholds are derived via the `ectopy` m2sd rule (mean + 2·SD of non-tumor expression, per gene) as described in [Spinelli (2024)](https://dumas.ccsd.cnrs.fr/dumas-04738592). Three label sources are supported in `scripts/01_derive_labels.py`:
+The GEC signature thresholds are derived via the `ectopy` m2sd rule (mean + 2·SD of non-tumor expression, per gene) as described in [Spinelli (2024)](https://dumas.ccsd.cnrs.fr/dumas-04738592). Four label sources are supported in `scripts/01_derive_labels.py`:
 
+- `iab_xlsx` *(default for TCGA-COAD)* — load the externally-derived labels from the IAB Grenoble bioinformatics team (sample-level xlsx → patient-level via per-gene `max` aggregation). Requires running `scripts/utils/convert_iab_xlsx.py` once to produce the normalized TSV.
 - `mock` — deterministic synthetic labels (for pipeline development).
-- `m2sd_from_expression` — compute thresholds from FPKM non-tumor samples, binarize tumor samples.
+- `m2sd_from_expression` — compute thresholds from FPKM non-tumor samples, binarize tumor samples in-pipeline.
 - `prebuilt_table` — load a pre-computed patient-level label table.
 
 ## Requirements

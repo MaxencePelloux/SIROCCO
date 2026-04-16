@@ -34,7 +34,9 @@ Paths are controlled by `config/default.yaml` under `paths:`. By default:
 │   ├── wsi/                  # TCGA-COAD *.svs files (user-provided)
 │   ├── expression/           # FPKM TSVs from GDC
 │   ├── clinical/             # clinical.tsv, biospecimen.tsv
-│   └── labels/               # external label tables (e.g. from Katia)
+│   └── labels/               # external label tables (gitignored — contain TCGA barcodes)
+│       ├── 2026_04_16_GEC_TCGA-COAD_398_samples.xlsx   # original from IAB (not committed)
+│       └── gec_labels_iab_normalized.tsv                # converted via scripts/utils/convert_iab_xlsx.py
 └── processed/
     ├── slide_manifest.parquet   # Module 00 output
     ├── labels.parquet            # Module 01 output
@@ -54,6 +56,7 @@ Required columns: `slide_id`, `patient_id`, `slide_path`, `slide_type` (DX/TS/BS
 
 ### Module 01 (`01_derive_labels.py`) — `labels.parquet`
 Required columns: `patient_id`, `ERFE_on`, `HOXC6_on`, `LAMP5_on`, `ULBP2_on` (all bool), `gec_score` (int 0–4), `gec_positive` (bool), `label_source` (str).
+Optional columns (present when `labels.source == 'iab_xlsx'`, NaN/absent otherwise): `os_months` (float), `os_censor` (Int64 nullable, {0, 1}).
 Invariant: `gec_score == ERFE_on + HOXC6_on + LAMP5_on + ULBP2_on`. If you touch this file, preserve the invariant.
 
 ### Module 02 (`02_preprocess_wsi.py`) — `tile_manifest.parquet` + per-slide `.zarr`

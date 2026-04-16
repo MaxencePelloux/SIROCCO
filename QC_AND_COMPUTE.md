@@ -20,6 +20,9 @@ Chaque module a ses propres QC gates qui doivent tous passer avant de poursuivre
 | Prévalence GEC+ | souple | 20-90% | Hors gamme attendue 35-70% de la thèse |
 | Coverage patients tumoraux | souple | >50% | Sans cela, trop peu de training data |
 | Cohérence score = Σ gènes | dur | exact | Invariant logique |
+| `gec_score == sum(gene_on)` invariant (xlsx) | dur | exact | Incohérence xlsx → data corruption (gate du converter `iab_xlsx`) |
+| `prognosis_group` cohérence (xlsx) | dur | exact | Audit croisé de la source — détecte un mauvais export ectopy |
+| Coverage survie (si `iab_xlsx`) | souple | >90% | `os_months` / `os_censor` doivent être quasi-complets |
 
 ### Module 02 — Préproc WSI
 | Gate | Type | Seuil | Justification |
