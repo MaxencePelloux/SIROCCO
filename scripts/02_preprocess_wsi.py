@@ -105,11 +105,16 @@ def preprocess_one(slide_row: pd.Series, cfg) -> dict:
         n_tiles, size=sample_size, replace=False
     )
     blur_scores = np.full(n_tiles, np.nan)
+    tile_px = cfg.preprocessing.tile_size_px
     for i in sampled_idx:
+        # lazyslide >= 0.10 exposes read_region with positional
+        # (x, y, width, height, level=0) — the old location/size tuple API is gone.
         tile_img = wsi.read_region(
-            location=(int(tiles_df.loc[i, "x"]), int(tiles_df.loc[i, "y"])),
+            int(tiles_df.loc[i, "x"]),
+            int(tiles_df.loc[i, "y"]),
+            tile_px,
+            tile_px,
             level=0,
-            size=(cfg.preprocessing.tile_size_px, cfg.preprocessing.tile_size_px),
         )
         blur_scores[i] = compute_blur_score(np.asarray(tile_img))
     tiles_df["blur_score"] = blur_scores
