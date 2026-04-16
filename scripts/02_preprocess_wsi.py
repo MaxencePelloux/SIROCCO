@@ -189,6 +189,7 @@ def main():
 
     tile_manifest = pd.concat(all_tiles, ignore_index=True) if all_tiles else pd.DataFrame()
     tile_manifest_path = Path(cfg.paths.root) / "processed" / "tile_manifest.parquet"
+    tile_manifest_path.parent.mkdir(parents=True, exist_ok=True)
     tile_manifest.to_parquet(tile_manifest_path, index=False)
     logger.info(f"Wrote tile manifest to {tile_manifest_path}")
 
