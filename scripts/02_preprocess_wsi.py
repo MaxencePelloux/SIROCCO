@@ -138,6 +138,22 @@ def preprocess_one(slide_row: pd.Series, cfg) -> dict:
 
 
 def run_qc(summaries: list[dict], cfg) -> dict:
+    if not summaries:
+        # Degenerate case: no slide succeeded. Emit a flat zeroed dict rather
+        # than crash on a missing 'n_tiles' column. The 'error' field makes
+        # the failure loud in the QC artifact.
+        return {
+            "n_slides_processed": 0,
+            "n_tiles_total": 0,
+            "n_tiles_kept_total": 0,
+            "tiles_per_slide_median": None,
+            "tiles_per_slide_p10": None,
+            "elapsed_s_total": 0.0,
+            "elapsed_s_per_slide_median": None,
+            "slides_below_min_tiles": [],
+            "n_slides_flagged_low_tiles": 0,
+            "error": "no slides processed (all failed upstream)",
+        }
     df = pd.DataFrame(summaries)
     metrics = {
         "n_slides_processed": len(df),
