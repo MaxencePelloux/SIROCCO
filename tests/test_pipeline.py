@@ -17,10 +17,109 @@ import pytest
 import torch
 
 
+# --- importlib helpers for scripts with leading-digit filenames ---
+# Scripts named "NN_*.py" cannot be imported via standard syntax; use importlib.
+
+def _import_00_setup_manifest():
+    """Import scripts/00_setup_manifest.py via importlib (stem starts with digit)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "00_setup_manifest.py"
+    )
+    if not script.exists():
+        raise FileNotFoundError(
+            f"Expected script file missing: {script}. "
+            f"Cannot run tests that depend on scripts/00_setup_manifest.py."
+        )
+    spec = importlib.util.spec_from_file_location("setup_manifest", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _import_01_derive_labels():
+    """Import scripts/01_derive_labels.py via importlib (stem starts with digit)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "01_derive_labels.py"
+    )
+    if not script.exists():
+        raise FileNotFoundError(
+            f"Expected script file missing: {script}. "
+            f"Cannot run tests that depend on scripts/01_derive_labels.py."
+        )
+    spec = importlib.util.spec_from_file_location("derive_labels", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _import_03_5_batch_correction():
+    """Import scripts/03_5_batch_correction.py via importlib (stem starts with digit)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "03_5_batch_correction.py"
+    )
+    if not script.exists():
+        raise FileNotFoundError(
+            f"Expected script file missing: {script}. "
+            f"Cannot run tests that depend on scripts/03_5_batch_correction.py."
+        )
+    spec = importlib.util.spec_from_file_location("batch_correction", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _import_04_make_splits():
+    """Import scripts/04_make_splits.py via importlib (stem starts with digit)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "04_make_splits.py"
+    )
+    if not script.exists():
+        raise FileNotFoundError(
+            f"Expected script file missing: {script}. "
+            f"Cannot run tests that depend on scripts/04_make_splits.py."
+        )
+    spec = importlib.util.spec_from_file_location("make_splits", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _import_iab_converter():
+    """Import scripts/utils/convert_iab_xlsx.py via importlib (path-robust)."""
+    import importlib.util
+    from pathlib import Path
+    script = (
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "utils" / "convert_iab_xlsx.py"
+    )
+    if not script.exists():
+        raise FileNotFoundError(
+            f"Expected script file missing: {script}. "
+            f"Cannot run tests that depend on scripts/utils/convert_iab_xlsx.py."
+        )
+    spec = importlib.util.spec_from_file_location("convert_iab_xlsx", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 # ---------- Module 00: manifest ----------
 
 def test_parse_tcga_barcode():
-    from scripts.setup_manifest import parse_slide_filename
+    mod = _import_00_setup_manifest()
+    parse_slide_filename = mod.parse_slide_filename
     from pathlib import Path
     p = Path("/fake/TCGA-3L-AA1B-01Z-00-DX1.abc-123.svs")
     parsed = parse_slide_filename(p)
@@ -33,7 +132,8 @@ def test_parse_tcga_barcode():
 
 def test_parse_tss_distinct_sites():
     """TSS codes from different barcodes should resolve independently."""
-    from scripts.setup_manifest import parse_slide_filename
+    mod = _import_00_setup_manifest()
+    parse_slide_filename = mod.parse_slide_filename
     from pathlib import Path
     cases = [
         ("TCGA-3L-AA1B-01Z-00-DX1.uuid.svs", "3L"),
@@ -47,7 +147,8 @@ def test_parse_tss_distinct_sites():
 
 
 def test_parse_normal_sample():
-    from scripts.setup_manifest import parse_slide_filename
+    mod = _import_00_setup_manifest()
+    parse_slide_filename = mod.parse_slide_filename
     from pathlib import Path
     p = Path("/fake/TCGA-3L-AA1B-11A-00-DX1.uuid.svs")
     parsed = parse_slide_filename(p)
@@ -55,7 +156,8 @@ def test_parse_normal_sample():
 
 
 def test_parse_malformed_filename_returns_none():
-    from scripts.setup_manifest import parse_slide_filename
+    mod = _import_00_setup_manifest()
+    parse_slide_filename = mod.parse_slide_filename
     from pathlib import Path
     assert parse_slide_filename(Path("/fake/random_file.svs")) is None
 
@@ -64,8 +166,8 @@ def test_parse_malformed_filename_returns_none():
 
 def test_mock_labels_deterministic():
     """Same seed + patients → identical labels."""
-    import sys; sys.path.insert(0, "scripts")
-    from derive_labels import make_mock_labels
+    mod = _import_01_derive_labels()
+    make_mock_labels = mod.make_mock_labels
     patients = [f"TCGA-XX-{i:04d}" for i in range(100)]
     a = make_mock_labels(patients, prevalence=0.5, seed=42)
     b = make_mock_labels(patients, prevalence=0.5, seed=42)
@@ -74,7 +176,8 @@ def test_mock_labels_deterministic():
 
 def test_mock_prevalence_close_to_target():
     """With n=1000, mock GEC+ prevalence should match target within 5pp."""
-    from derive_labels import make_mock_labels
+    mod = _import_01_derive_labels()
+    make_mock_labels = mod.make_mock_labels
     patients = [f"TCGA-XX-{i:04d}" for i in range(1000)]
     labels = make_mock_labels(patients, prevalence=0.55, seed=0)
     assert abs(labels["gec_positive"].mean() - 0.55) < 0.05
@@ -82,7 +185,8 @@ def test_mock_prevalence_close_to_target():
 
 def test_m2sd_threshold_computation():
     """m2sd threshold equals mean + 2*sd on known inputs."""
-    from derive_labels import compute_m2sd_thresholds
+    mod = _import_01_derive_labels()
+    compute_m2sd_thresholds = mod.compute_m2sd_thresholds
     # Build synthetic non-tumor expression
     rng = np.random.default_rng(0)
     n_samples = 50
@@ -97,7 +201,8 @@ def test_m2sd_threshold_computation():
 
 def test_gec_score_equals_sum_of_on_flags():
     """Invariant: gec_score == sum(ERFE_on, HOXC6_on, LAMP5_on, ULBP2_on)."""
-    from derive_labels import make_mock_labels
+    mod = _import_01_derive_labels()
+    make_mock_labels = mod.make_mock_labels
     patients = [f"TCGA-XX-{i:04d}" for i in range(100)]
     labels = make_mock_labels(patients, prevalence=0.5, seed=42)
     manual_score = labels[[f"{g}_on" for g in ["ERFE", "HOXC6", "LAMP5", "ULBP2"]]].sum(axis=1)
@@ -106,34 +211,6 @@ def test_gec_score_equals_sum_of_on_flags():
 
 
 # ---------- Module 01: IAB labels source ----------
-
-def _import_iab_converter():
-    """Import scripts/utils/convert_iab_xlsx.py via importlib (path-robust)."""
-    import importlib.util
-    from pathlib import Path
-    script = (
-        Path(__file__).resolve().parent.parent
-        / "scripts" / "utils" / "convert_iab_xlsx.py"
-    )
-    spec = importlib.util.spec_from_file_location("convert_iab_xlsx", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def _import_derive_labels():
-    """Import scripts/01_derive_labels.py (leading digit -> importlib)."""
-    import importlib.util
-    from pathlib import Path
-    script = (
-        Path(__file__).resolve().parent.parent
-        / "scripts" / "01_derive_labels.py"
-    )
-    spec = importlib.util.spec_from_file_location("derive_labels", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
 
 def _make_iab_synthetic_df(n_rows=10, seed=0, with_violation=None):
     """Build a synthetic IAB DataFrame matching the xlsx schema."""
@@ -190,7 +267,7 @@ def test_iab_prognosis_group_invariant():
 def test_iab_max_aggregation_multi_sample(tmp_path):
     """Per-gene max OR aggregation across multiple samples per patient."""
     from omegaconf import OmegaConf
-    mod = _import_derive_labels()
+    mod = _import_01_derive_labels()
     rows = [
         {"id_sample": "TCGA-XX-0001-01A", "patient_id": "TCGA-XX-0001",
          "ERFE_on": 1, "HOXC6_on": 0, "LAMP5_on": 0, "ULBP2_on": 0,
@@ -220,7 +297,7 @@ def test_iab_max_aggregation_multi_sample(tmp_path):
 def test_iab_survival_propagation(tmp_path):
     """Multi-sample patient -> survival from id_sample max alphabetical."""
     from omegaconf import OmegaConf
-    mod = _import_derive_labels()
+    mod = _import_01_derive_labels()
     rows = [
         {"id_sample": "TCGA-XX-0001-01A", "patient_id": "TCGA-XX-0001",
          "ERFE_on": 0, "HOXC6_on": 0, "LAMP5_on": 0, "ULBP2_on": 0,
@@ -244,7 +321,7 @@ def test_iab_survival_propagation(tmp_path):
 def test_iab_prevalence_sanity(tmp_path):
     """Synthetic data reproducing observed IAB prevalences -> QC stays in band."""
     from omegaconf import OmegaConf
-    mod = _import_derive_labels()
+    mod = _import_01_derive_labels()
     # Reproduce observed prevalences (ERFE 30%, HOXC6 28%, LAMP5 24%, ULBP2 53%).
     rng = np.random.default_rng(42)
     n = 400
@@ -295,7 +372,8 @@ def test_iab_prevalence_sanity(tmp_path):
 
 def test_no_patient_leakage_across_folds():
     """Every patient is in val for exactly one fold."""
-    from make_splits import make_splits
+    mod = _import_04_make_splits()
+    make_splits = mod.make_splits
     from omegaconf import OmegaConf
     # Build a minimal fake config + fixtures on the fly (would use pytest
     # fixtures + tmp_path in a real test harness)
@@ -470,14 +548,7 @@ def test_combat_mismatched_batch_length_raises():
 
 def test_audit_returns_expected_keys():
     """Audit must expose pre/post comparable structure even on degenerate input."""
-    import sys; sys.path.insert(0, "scripts")
-    # Import under the '03_5_...' filename using importlib (stem starts with digit)
-    import importlib.util
-    from pathlib import Path
-    script = Path(__file__).resolve().parent.parent / "scripts" / "03_5_batch_correction.py"
-    spec = importlib.util.spec_from_file_location("batch_correction", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _import_03_5_batch_correction()
 
     rng = np.random.default_rng(0)
     n_slides, dim = 60, 20
@@ -495,12 +566,7 @@ def test_audit_returns_expected_keys():
 
 def test_audit_bails_out_gracefully_on_rare_classes():
     """If every class has only 1-2 slides, audit must return None, not raise."""
-    import importlib.util
-    from pathlib import Path
-    script = Path(__file__).resolve().parent.parent / "scripts" / "03_5_batch_correction.py"
-    spec = importlib.util.spec_from_file_location("batch_correction", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _import_03_5_batch_correction()
 
     X = np.random.randn(6, 20)
     tss = np.array(["A", "B", "C", "D", "E", "F"])  # 6 classes, 1 slide each
