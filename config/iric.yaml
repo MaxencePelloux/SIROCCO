@@ -42,7 +42,8 @@ labels:
   iab_xlsx:
     # Only used when source == iab_xlsx. The TSV is produced by
     # scripts/utils/convert_iab_xlsx.py from the IAB-provided xlsx.
-    tsv_path: ${paths.root}/raw/labels/gec_labels_iab_normalized.tsv
+    # Metadata lives on durable storage alongside the other parquets.
+    tsv_path: /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology/gec_labels_iab_normalized.tsv
     aggregation: max               # max (only mode implemented; first_01a / keep_all reserved)
 
 # Module 02 — preprocessing
