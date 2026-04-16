@@ -15,7 +15,8 @@ Contract:
     Output:
         - manifest.parquet with columns:
             slide_id, patient_id, slide_path, slide_type, sample_type,
-            stage_uicc, grade, mmr_status, kras_status, braf_status
+            tissue_source_site, stage_uicc, grade,
+            mmr_status, kras_status, braf_status
 
 QC gates:
     1. All slide filenames parse to valid TCGA barcodes.
@@ -23,6 +24,7 @@ QC gates:
     3. Every slide_path exists on disk and has size > 0.
     4. Report DX/TS/BS ratio — we keep only DX (FFPE diagnostic) downstream.
     5. Report clinical coverage: % of slides with stage, grade, mmr.
+    6. Report tissue_source_site distribution (needed for batch correction).
 """
 from __future__ import annotations
 
@@ -53,6 +55,11 @@ def parse_slide_filename(path: Path) -> dict | None:
     TCGA slides are named like:
         TCGA-3L-AA1B-01Z-00-DX1.<uuid>.svs
 
+    The 2-char code at positions 5-6 of the barcode ("3L" above) is the
+    Tissue Source Site (TSS) — the institution that contributed the case.
+    TSS is the dominant batch covariate in TCGA and drives downstream
+    harmonization (module 03.5).
+
     Returns None if the filename doesn't match the expected pattern.
     """
     stem = path.stem.split(".")[0]  # strip uuid + extension
@@ -68,11 +75,14 @@ def parse_slide_filename(path: Path) -> dict | None:
         sample_type = "normal"
     else:
         sample_type = "control"
+    # TSS = chars 5-6 of "TCGA-XX-XXXX" (the 2-char site code).
+    tissue_source_site = gd["patient"][5:7]
     return {
         "slide_id": stem,
         "patient_id": gd["patient"],
         "slide_type": gd["slide_type"],
         "sample_type": sample_type,
+        "tissue_source_site": tissue_source_site,
         "slide_path": str(path.resolve()),
     }
 
@@ -171,6 +181,18 @@ def run_qc(manifest: pd.DataFrame) -> dict:
     slides_per_patient = manifest.groupby("patient_id").size()
     metrics["patients_unique"] = int(slides_per_patient.size)
     metrics["max_slides_per_patient"] = int(slides_per_patient.max())
+
+    # Gate 6: tissue source site distribution (input to batch correction).
+    tss_counts = manifest["tissue_source_site"].value_counts()
+    metrics["n_unique_tss"] = int(tss_counts.size)
+    metrics["tss_distribution"] = tss_counts.to_dict()
+    singletons = int((tss_counts == 1).sum())
+    metrics["tss_singletons"] = singletons
+    if singletons > 0:
+        logger.warning(
+            f"{singletons} TSS have only 1 slide; ComBat scale is degenerate "
+            "on singleton batches — consider merging into an 'other' bucket."
+        )
 
     return metrics
 

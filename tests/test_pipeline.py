@@ -28,6 +28,22 @@ def test_parse_tcga_barcode():
     assert parsed["patient_id"] == "TCGA-3L-AA1B"
     assert parsed["slide_type"] == "DX"
     assert parsed["sample_type"] == "tumor"
+    assert parsed["tissue_source_site"] == "3L"
+
+
+def test_parse_tss_distinct_sites():
+    """TSS codes from different barcodes should resolve independently."""
+    from scripts.setup_manifest import parse_slide_filename
+    from pathlib import Path
+    cases = [
+        ("TCGA-3L-AA1B-01Z-00-DX1.uuid.svs", "3L"),
+        ("TCGA-A6-2672-01Z-00-DX1.uuid.svs", "A6"),
+        ("TCGA-QG-A5YV-01Z-00-DX1.uuid.svs", "QG"),
+    ]
+    for name, expected in cases:
+        parsed = parse_slide_filename(Path(f"/fake/{name}"))
+        assert parsed is not None, name
+        assert parsed["tissue_source_site"] == expected, (name, parsed)
 
 
 def test_parse_normal_sample():
