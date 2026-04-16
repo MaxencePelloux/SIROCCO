@@ -29,15 +29,28 @@ QC gates:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 from omegaconf import OmegaConf
 
 logger = logging.getLogger(__name__)
+
+
+def _dx_tumor_scope(manifest: pd.DataFrame) -> pd.Series:
+    """Predicate used by the production one-slide-per-patient rule.
+
+    A slide is in scope iff it is a DX (FFPE diagnostic) tumor slide.
+    Frozen sections (TS/BS) and non-tumor samples are out of scope — they
+    are kept in the auditable 'all' manifest but cannot be selected as
+    the representative slide for a patient.
+    """
+    return (manifest["slide_type"] == "DX") & (manifest["sample_type"] == "tumor")
 
 # TCGA barcode regex: TCGA-XX-XXXX-XXZ-XX-SXN
 # Example: TCGA-3L-AA1B-01Z-00-DX1
@@ -140,6 +153,46 @@ def build_manifest(cfg) -> pd.DataFrame:
     return manifest
 
 
+def select_one_slide_per_patient(
+    manifest: pd.DataFrame,
+    scope_filter: Callable[[pd.DataFrame], pd.Series],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Enforce one slide per patient (option A, max slide_id tie-break).
+
+    The tie-break is applied only to rows satisfying scope_filter, so an
+    out-of-scope slide (e.g. a frozen section) cannot be selected even if
+    its slide_id sorts higher than an in-scope slide for the same patient.
+
+    Args:
+        manifest: the full slide manifest produced by build_manifest.
+        scope_filter: callable receiving the manifest and returning a
+            boolean Series marking rows eligible for selection. Typical
+            production value is `_dx_tumor_scope`.
+
+    Returns:
+        filtered: one row per in-scope patient; the selected row has the
+            max slide_id alphabetically among the patient's in-scope rows.
+        dropped: every manifest row not present in `filtered`, with an
+            added 'drop_reason' column:
+              - 'not_selected_in_tie_break': row is in scope but another
+                in-scope row of the same patient had a larger slide_id.
+              - 'out_of_scope': row fails scope_filter.
+    """
+    scope_mask = scope_filter(manifest)
+    in_scope = manifest[scope_mask]
+    sorted_in_scope = in_scope.sort_values(["patient_id", "slide_id"])
+    filtered = sorted_in_scope.drop_duplicates(
+        subset="patient_id", keep="last"
+    ).reset_index(drop=True)
+
+    kept_ids = set(filtered["slide_id"])
+    dropped = manifest[~manifest["slide_id"].isin(kept_ids)].copy()
+    dropped["drop_reason"] = scope_filter(dropped).map(
+        {True: "not_selected_in_tie_break", False: "out_of_scope"}
+    )
+    return filtered, dropped.reset_index(drop=True)
+
+
 def run_qc(manifest: pd.DataFrame) -> dict:
     """Run QC gates; returns dict of metrics. Raises on hard failures."""
     metrics = {}
@@ -212,17 +265,57 @@ def main():
         cfg.merge_with_dotlist(args.override)
     OmegaConf.resolve(cfg)
 
-    manifest = build_manifest(cfg)
-    metrics = run_qc(manifest)
+    manifest_full = build_manifest(cfg)
+    filtered, dropped = select_one_slide_per_patient(
+        manifest_full, scope_filter=_dx_tumor_scope
+    )
 
-    out_path = Path(cfg.paths.manifest)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest.to_parquet(out_path, index=False)
-    logger.info(f"Wrote manifest to {out_path}")
+    # Audit block for the one-slide-per-patient filter.
+    in_scope_mask = _dx_tumor_scope(manifest_full)
+    in_scope_slide_counts = manifest_full[in_scope_mask].groupby("patient_id").size()
+    filter_audit = {
+        "scope": "dx_tumor_only",
+        "tie_break": "slide_id_max_alphabetical",
+        "n_patients_total": int(manifest_full["patient_id"].nunique()),
+        "n_patients_multi_slide_in_scope": int((in_scope_slide_counts > 1).sum()),
+        "n_slides_total_before": int(len(manifest_full)),
+        "n_slides_in_scope_before_filter": int(in_scope_mask.sum()),
+        "n_slides_after_filter": int(len(filtered)),
+        "n_slides_dropped": int(len(dropped)),
+    }
+    logger.info(
+        "one-slide-per-patient filter (scope=dx_tumor_only): "
+        f"{filter_audit['n_patients_total']} patients total, "
+        f"{filter_audit['n_patients_multi_slide_in_scope']} with multi-slide in scope, "
+        f"{filter_audit['n_slides_dropped']} slides dropped "
+        f"(from {filter_audit['n_slides_total_before']} total slides; "
+        f"{filter_audit['n_slides_in_scope_before_filter']} were in scope)"
+    )
+
+    # QC runs on the filtered manifest (what downstream consumes).
+    metrics = run_qc(filtered)
+    metrics["filter_one_slide_per_patient"] = filter_audit
+
+    # Write three outputs next to each other:
+    #   slide_manifest.parquet       — filtered, canonical input for downstream.
+    #   slide_manifest_all.parquet   — full manifest for traceability.
+    #   manifest_dropped_slides.csv  — audit list with drop_reason.
+    main_path = Path(cfg.paths.manifest)
+    main_path.parent.mkdir(parents=True, exist_ok=True)
+    filtered.to_parquet(main_path, index=False)
+    logger.info(f"Wrote filtered manifest to {main_path}")
+
+    full_path = main_path.with_name("slide_manifest_all.parquet")
+    manifest_full.to_parquet(full_path, index=False)
+    logger.info(f"Wrote full manifest to {full_path}")
+
+    dropped_path = main_path.with_name("manifest_dropped_slides.csv")
+    dropped_cols = ["slide_id", "patient_id", "slide_type", "sample_type", "drop_reason"]
+    dropped[dropped_cols].to_csv(dropped_path, index=False)
+    logger.info(f"Wrote dropped-slide audit to {dropped_path}")
 
     # Write QC report
-    qc_path = out_path.with_suffix(".qc.json")
-    import json
+    qc_path = main_path.with_suffix(".qc.json")
     qc_path.write_text(json.dumps(metrics, indent=2, default=str))
     logger.info(f"QC metrics: {metrics}")
 

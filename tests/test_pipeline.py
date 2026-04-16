@@ -162,6 +162,137 @@ def test_parse_malformed_filename_returns_none():
     assert parse_slide_filename(Path("/fake/random_file.svs")) is None
 
 
+# --- one-slide-per-patient rule (option A, scope dx_tumor_only) ---
+
+def _dx_tumor_scope(m):
+    return (m["slide_type"] == "DX") & (m["sample_type"] == "tumor")
+
+
+def test_one_slide_per_patient_single_slide_kept():
+    """Patients with a single in-scope slide retain that slide; nothing dropped."""
+    mod = _import_00_setup_manifest()
+    manifest = pd.DataFrame([
+        {"slide_id": "TCGA-AA-0001-01Z-00-DX1", "patient_id": "TCGA-AA-0001",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-0002-01Z-00-DX1", "patient_id": "TCGA-AA-0002",
+         "slide_type": "DX", "sample_type": "tumor"},
+    ])
+    filtered, dropped = mod.select_one_slide_per_patient(
+        manifest, scope_filter=_dx_tumor_scope
+    )
+    assert len(filtered) == 2
+    assert set(filtered["slide_id"]) == {
+        "TCGA-AA-0001-01Z-00-DX1", "TCGA-AA-0002-01Z-00-DX1",
+    }
+    assert len(dropped) == 0
+
+
+def test_one_slide_per_patient_multi_slide_keeps_max_slide_id():
+    """When a patient has multiple in-scope slides, the max-slide_id wins."""
+    mod = _import_00_setup_manifest()
+    manifest = pd.DataFrame([
+        {"slide_id": "TCGA-AA-0001-01Z-00-DX1", "patient_id": "TCGA-AA-0001",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-0001-01Z-00-DX3", "patient_id": "TCGA-AA-0001",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-0001-01Z-00-DX2", "patient_id": "TCGA-AA-0001",
+         "slide_type": "DX", "sample_type": "tumor"},
+    ])
+    filtered, dropped = mod.select_one_slide_per_patient(
+        manifest, scope_filter=_dx_tumor_scope
+    )
+    assert len(filtered) == 1
+    assert filtered.iloc[0]["slide_id"] == "TCGA-AA-0001-01Z-00-DX3"
+    assert set(dropped["slide_id"]) == {
+        "TCGA-AA-0001-01Z-00-DX1", "TCGA-AA-0001-01Z-00-DX2",
+    }
+    assert (dropped["drop_reason"] == "not_selected_in_tie_break").all()
+
+
+def test_one_slide_per_patient_row_count_equals_patient_count():
+    """len(filtered) == number of distinct in-scope patient_ids."""
+    mod = _import_00_setup_manifest()
+    rows = []
+    for i in range(20):
+        n_slides = (i % 3) + 1  # 1, 2, or 3 slides per patient
+        for k in range(n_slides):
+            rows.append({
+                "slide_id": f"TCGA-AA-{i:04d}-01Z-00-DX{k+1}",
+                "patient_id": f"TCGA-AA-{i:04d}",
+                "slide_type": "DX",
+                "sample_type": "tumor",
+            })
+    manifest = pd.DataFrame(rows)
+    filtered, _ = mod.select_one_slide_per_patient(
+        manifest, scope_filter=_dx_tumor_scope
+    )
+    assert len(filtered) == manifest["patient_id"].nunique()
+
+
+def test_one_slide_per_patient_prefers_dx_over_ts():
+    """DX tumor is preferred over TS tumor even when TS slide_id > DX lex.
+
+    Dataset:
+      A: DX1 + TS1 tumor   -> DX1 kept (DX1 < TS1 lex; scope filter wins)
+      B: DX1 + DX2 tumor   -> DX2 kept (both in scope, max slide_id wins)
+      C: DX1 tumor + DX1 normal -> DX1 tumor kept (normal out of scope)
+    """
+    mod = _import_00_setup_manifest()
+    manifest = pd.DataFrame([
+        {"slide_id": "TCGA-AA-000A-01Z-00-DX1", "patient_id": "TCGA-AA-000A",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000A-01Z-00-TS1", "patient_id": "TCGA-AA-000A",
+         "slide_type": "TS", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000B-01Z-00-DX1", "patient_id": "TCGA-AA-000B",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000B-01Z-00-DX2", "patient_id": "TCGA-AA-000B",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000C-01Z-00-DX1", "patient_id": "TCGA-AA-000C",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000C-11A-00-DX1", "patient_id": "TCGA-AA-000C",
+         "slide_type": "DX", "sample_type": "normal"},
+    ])
+    filtered, dropped = mod.select_one_slide_per_patient(
+        manifest, scope_filter=_dx_tumor_scope
+    )
+    assert len(filtered) == 3
+    kept = dict(zip(filtered["patient_id"], filtered["slide_id"]))
+    assert kept["TCGA-AA-000A"] == "TCGA-AA-000A-01Z-00-DX1"
+    assert kept["TCGA-AA-000B"] == "TCGA-AA-000B-01Z-00-DX2"
+    assert kept["TCGA-AA-000C"] == "TCGA-AA-000C-01Z-00-DX1"
+    assert len(dropped) == 3
+
+
+def test_one_slide_per_patient_drops_entry_logs_patient_info():
+    """The dropped DataFrame tags each row with patient_id and a reason."""
+    mod = _import_00_setup_manifest()
+    manifest = pd.DataFrame([
+        {"slide_id": "TCGA-AA-000A-01Z-00-DX1", "patient_id": "TCGA-AA-000A",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000A-01Z-00-DX2", "patient_id": "TCGA-AA-000A",
+         "slide_type": "DX", "sample_type": "tumor"},
+        {"slide_id": "TCGA-AA-000A-01Z-00-TS1", "patient_id": "TCGA-AA-000A",
+         "slide_type": "TS", "sample_type": "tumor"},
+    ])
+    filtered, dropped = mod.select_one_slide_per_patient(
+        manifest, scope_filter=_dx_tumor_scope
+    )
+    assert "drop_reason" in dropped.columns
+    assert "patient_id" in dropped.columns
+
+    dx1_row = dropped.loc[
+        dropped["slide_id"] == "TCGA-AA-000A-01Z-00-DX1"
+    ].iloc[0]
+    assert dx1_row["patient_id"] == "TCGA-AA-000A"
+    assert dx1_row["drop_reason"] == "not_selected_in_tie_break"
+
+    ts_row = dropped.loc[
+        dropped["slide_id"] == "TCGA-AA-000A-01Z-00-TS1"
+    ].iloc[0]
+    assert ts_row["patient_id"] == "TCGA-AA-000A"
+    assert ts_row["drop_reason"] == "out_of_scope"
+
+
 # ---------- Module 01: labels ----------
 
 def test_mock_labels_deterministic():
