@@ -16,11 +16,18 @@
 #   make features CONFIG=config/chuga.yaml
 
 CONFIG ?= config/tcga_coad.yaml
+SMOKE_CONFIG ?= config/iric.yaml
 PY ?= python
 MODELS := clam mamba_2d gat
 FOLDS := 0 1 2 3 4
 
-.PHONY: manifest labels preprocess features batch-correction splits train-all evaluate pipeline test clean
+# Absolute paths for smoke-clean target (iric layout).
+SMOKE_DURABLE := /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology
+SMOKE_SCRATCH := /export/home/scratch/pellouxp/gec_morphology
+SMOKE_RESULTS := /u/trinhvq/Documents/maxencepelloux/SIROCCO/results
+
+.PHONY: manifest labels preprocess features batch-correction splits train-all evaluate pipeline test clean \
+        smoke smoke-check smoke-clean
 
 manifest:
 	$(PY) scripts/00_setup_manifest.py --config $(CONFIG)
@@ -59,3 +66,43 @@ test:
 clean:
 	rm -rf /data/gec_morphology/processed /data/gec_morphology/models \
 	       /data/gec_morphology/results /data/gec_morphology/logs
+
+# ---- Smoke test (10-slide end-to-end validation on iric) ----
+# Runs modules 00 -> 06 with batch correction disabled, 1 model (CLAM),
+# 1 fold, 5 epochs. Uses mock labels so the IAB xlsx TSV is not required.
+# Assumes the 10 SVS files are already present under $(SMOKE_SCRATCH)/wsi/.
+
+smoke-check:
+	$(PY) -c "from omegaconf import OmegaConf; cfg = OmegaConf.load('$(SMOKE_CONFIG)'); print('smoke CONFIG=$(SMOKE_CONFIG) root=' + cfg.paths.root)"
+
+smoke: smoke-check
+	$(PY) scripts/00_setup_manifest.py --config $(SMOKE_CONFIG)
+	$(PY) scripts/01_derive_labels.py --config $(SMOKE_CONFIG) --override labels.source=mock
+	$(PY) scripts/02_preprocess_wsi.py --config $(SMOKE_CONFIG) --limit 10
+	$(PY) scripts/03_extract_features.py --config $(SMOKE_CONFIG) --skip-existing
+	$(PY) scripts/04_make_splits.py --config $(SMOKE_CONFIG)
+	$(PY) scripts/05_train.py --config $(SMOKE_CONFIG) --model clam --fold 0 \
+	    --override training.max_epochs=5 batch_correction.enabled=false
+	$(PY) scripts/06_evaluate.py --config $(SMOKE_CONFIG)
+	@echo "=== smoke done ==="
+
+# Explicit, idempotent removal of smoke outputs. No rm -rf on user-home roots.
+smoke-clean:
+	@echo "=== removing smoke outputs ==="
+	rm -f $(SMOKE_DURABLE)/slide_manifest.parquet
+	rm -f $(SMOKE_DURABLE)/slide_manifest_all.parquet
+	rm -f $(SMOKE_DURABLE)/slide_manifest.qc.json
+	rm -f $(SMOKE_DURABLE)/manifest_dropped_slides.csv
+	rm -f $(SMOKE_DURABLE)/labels.parquet
+	rm -f $(SMOKE_DURABLE)/labels.qc.json
+	rm -f $(SMOKE_DURABLE)/splits.parquet
+	rm -f $(SMOKE_DURABLE)/splits.qc.json
+	rm -f $(SMOKE_SCRATCH)/processed/tile_manifest.parquet
+	find $(SMOKE_SCRATCH)/features -maxdepth 1 -name '*.h5' -delete 2>/dev/null || true
+	find $(SMOKE_SCRATCH)/features_corrected -maxdepth 1 -name '*.h5' -delete 2>/dev/null || true
+	find $(SMOKE_SCRATCH)/cache -maxdepth 1 -mindepth 1 -exec rm -rf {} + 2>/dev/null || true
+	rm -rf $(SMOKE_RESULTS)/checkpoints/clam_fold0
+	rm -f $(SMOKE_RESULTS)/metrics/02_preprocessing.qc.json
+	rm -f $(SMOKE_RESULTS)/metrics/03_features.qc.json
+	rm -f $(SMOKE_RESULTS)/metrics/03_5_batch_audit.json
+	@echo "smoke-clean done"
