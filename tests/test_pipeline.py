@@ -447,9 +447,13 @@ def test_multitask_head_outputs_4():
 def test_clam_deterministic_given_seed(fake_bag):
     from gec_morphology.models.clam import CLAM
     embeddings, _ = fake_bag
-    torch.manual_seed(123); m1 = CLAM(in_dim=1536, n_outputs=1)
-    torch.manual_seed(123); m2 = CLAM(in_dim=1536, n_outputs=1)
-    out1 = m1(embeddings); out2 = m2(embeddings)
+    # eval() disables Dropout, which would otherwise consume RNG
+    # non-deterministically between the two forward passes.
+    torch.manual_seed(123); m1 = CLAM(in_dim=1536, n_outputs=1); m1.eval()
+    torch.manual_seed(123); m2 = CLAM(in_dim=1536, n_outputs=1); m2.eval()
+    with torch.no_grad():
+        out1 = m1(embeddings)
+        out2 = m2(embeddings)
     assert torch.allclose(out1["logits"], out2["logits"])
 
 
