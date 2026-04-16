@@ -369,22 +369,7 @@ def test_iab_prevalence_sanity(tmp_path):
 
 
 # ---------- Module 04: splits ----------
-
-def test_no_patient_leakage_across_folds():
-    """Every patient is in val for exactly one fold."""
-    mod = _import_04_make_splits()
-    make_splits = mod.make_splits
-    from omegaconf import OmegaConf
-    # Build a minimal fake config + fixtures on the fly (would use pytest
-    # fixtures + tmp_path in a real test harness)
-    # Placeholder — in real test, feed synthetic manifest/labels parquet.
-    pytest.skip("Needs tmp-path fixtures; see test_splits_integration.py")
-
-
-def test_stratification_preserves_prevalence():
-    """Val folds should all have GEC+ prevalence within 8pp of global."""
-    # Placeholder — tested via the QC gate in the script itself.
-    pytest.skip("Covered by integration test")
+# Covered by tests/test_splits_integration.py
 
 
 # ---------- Models: shape contracts ----------
