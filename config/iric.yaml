@@ -1,0 +1,119 @@
+# config/iric.yaml
+# Full configuration for the trinsrv2.iric.ca deployment.
+# Loaded directly via OmegaConf.load(args.config).
+# Paths are absolute and flat (no raw/processed hierarchy, reflects actual disk layout).
+
+project:
+  name: gec_morphology
+  version: 0.1.0
+  seed: 42
+
+paths:
+  root: /export/home/scratch/pellouxp/gec_morphology
+  wsi_dir: /export/home/scratch/pellouxp/gec_morphology/wsi
+  expression_dir: /export/home/scratch/pellouxp/gec_morphology/expression
+  wsi_cache: /export/home/scratch/pellouxp/gec_morphology/cache
+  features: /export/home/scratch/pellouxp/gec_morphology/features
+  features_corrected: /export/home/scratch/pellouxp/gec_morphology/features_corrected
+  clinical_tsv: /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology/clinical.tsv
+  biospecimen_tsv: /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology/biospecimen.tsv
+  manifest: /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology/slide_manifest.parquet
+  labels: /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology/labels.parquet
+  splits: /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology/splits.parquet
+  models: /u/trinhvq/Documents/maxencepelloux/SIROCCO/results/checkpoints
+  results: /u/trinhvq/Documents/maxencepelloux/SIROCCO/results
+  logs: /u/trinhvq/Documents/maxencepelloux/SIROCCO/results/metrics
+
+# Module 01 — labels
+labels:
+  source: iab_xlsx                 # iab_xlsx | mock | m2sd_from_expression | prebuilt_table
+  genes: [ERFE, HOXC6, LAMP5, ULBP2]
+  mock:
+    prevalence_gec_positive: 0.55  # typical GEC+ prevalence from thesis
+  m2sd:
+    # Only used when source == m2sd_from_expression
+    expression_file: ${paths.expression_dir}/tcga_coad_fpkm.tsv
+    log_transform: log2_plus_1
+    sd_multiplier: 2.0
+    reference_samples: non_tumor   # non_tumor | matched_normal
+  prebuilt:
+    # Only used when source == prebuilt_table (e.g. file from Katia)
+    table_path: ${paths.root}/raw/labels/gec_labels_katia.tsv
+  iab_xlsx:
+    # Only used when source == iab_xlsx. The TSV is produced by
+    # scripts/utils/convert_iab_xlsx.py from the IAB-provided xlsx.
+    tsv_path: ${paths.root}/raw/labels/gec_labels_iab_normalized.tsv
+    aggregation: max               # max (only mode implemented; first_01a / keep_all reserved)
+
+# Module 02 — preprocessing
+preprocessing:
+  target_mpp: 0.5                  # microns per pixel (20x-equivalent)
+  tile_size_px: 256
+  tissue_detection:
+    method: otsu                   # otsu | seg_model
+    min_tissue_fraction: 0.5       # per tile
+  qc:
+    min_tile_count: 100            # slides with fewer tiles flagged
+    max_blur_laplacian_var: 50     # tiles below this = blurry, excluded
+    pen_mark_detection: true
+    tissue_fold_detection: true
+
+# Module 03 — feature extraction
+features:
+  model: uni2h                     # uni2h | uni | conch | virchow2
+  embedding_dim: 1536              # UNI2-h output dim
+  batch_size: 128
+  mixed_precision: true
+  num_workers: 8
+  cache_format: h5                 # h5 | zarr
+  normalize_embeddings: false      # keep raw; can L2-normalize downstream
+
+# Module 03.5 — batch correction
+batch_correction:
+  enabled: true
+  batch_column: tissue_source_site   # column of the manifest giving the batch label
+  audit:
+    n_folds: 5                       # stratified CV folds for TSS-prediction audit
+    min_samples_per_class: 5         # drop TSS with fewer slides from the CV
+    n_pca_components: 50             # PCA dim before LR (keeps LR tractable on 1536-d input)
+
+# Module 04 — splits
+splits:
+  n_folds: 5
+  stratify_by: [gec_status, stage_uicc]
+  group_by: patient_id             # prevents patient leakage
+  external_cohort: null            # set to 'chuga' when available
+
+# Module 05 — models (shared hyperparams live here; architecture-specific in model configs)
+training:
+  primary_endpoint: gec_binary     # gec_binary | gec_score | gec_multitask
+  optimizer: adamw
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-5
+  max_epochs: 50
+  early_stopping_patience: 10
+  monitor_metric: val_auc
+  grad_accumulation: 1
+  loss: bce                        # bce | focal | mse (for score) | multitask_bce
+
+# Module 06 — evaluation
+evaluation:
+  bootstrap_n: 1000
+  ci_alpha: 0.05
+  delong_test: true
+  calibration:
+    method: isotonic
+    compute_brier: true
+  interpretability:
+    attention_heatmaps: true
+    top_k_tiles: 20
+
+# Compute (documented, not enforced — user handles infra)
+compute:
+  default_device: cuda
+  notes: |
+    Module 02: CPU-bound, parallelizable across slides (~30s/slide).
+    Module 03: GPU-bound. UNI2-h ~10min/slide on A6000, ~4min on H100.
+    Module 05: GPU-bound. Small model, full training fits on A6000.
+    Full pipeline on 400 slides: ~12h A6000 / ~6h H100 for feature extraction,
+    then ~2h training per model × 3 models × 5 folds = ~30h training on A6000.
