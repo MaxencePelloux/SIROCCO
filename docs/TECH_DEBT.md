@@ -17,6 +17,8 @@ Items identified during development, tracked with a trigger ("when to fix") rath
 
 - [ ] **B3** — Unify warning emission in `run_qc`. Currently mixes `logger.warning` (stdlib logging) and `warnings.warn` (stdlib warnings). These have different lifecycles and capture semantics. Align on a single idiom, consistent with the rest of the codebase.
 - [ ] **B6** — Add explicit parquet schema validation at the top of `make_splits`. Currently missing columns surface as cryptic KeyErrors deep inside `build_strata`. Check for `patient_id`, `gec_positive` in labels and `slide_id`, `slide_type`, `sample_type`, `stage_uicc` in manifest.
+- [ ] **B11** — Remove or implement the stale `biospecimen_tsv` reference in `scripts/00_setup_manifest.py`. The module docstring (~line 14) lists `biospecimen_tsv` as an input, but the code never loads it. Decide between implementing biospecimen merge (to carry `mmr_status`, `kras_status`, `braf_status`) or cleaning the docstring.
+- [ ] **B12** — `huggingface-hub>=1.0` deprecates the `huggingface-cli` command in favor of `hf`. No reference in the current codebase, but any external deployment / onboarding doc still saying `huggingface-cli whoami` should be updated to `hf auth whoami` before it drifts out of sync.
 
 ## By design (not bugs)
 
