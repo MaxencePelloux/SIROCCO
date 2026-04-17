@@ -22,6 +22,9 @@ Items identified during development, tracked with a trigger ("when to fix") rath
    3. Pin lazyslide to 0.9.x if 0.9.x applied target_mpp correctly (to verify).
 
    Currently accepted for smoke validation (infrastructure only, not for methodological results).
+- [ ] **B19 (PIVOT REQUIRED)** — `lazyslide 0.9.5` also fails the smoke with `'WSIData' object has no attribute 'sdata'`, identical to 0.10.1. Root cause: `wsidata` is a separate PyPI package from `lazyslide`; the `WSIData` class and its `.sdata`/`.shapes`/etc. attributes are owned by `wsidata`, not `lazyslide`. Downgrading `lazyslide` alone does not revert the API. To fully roll back to a pre-shapes API, both packages would need to be pinned, which contradicts the no-version-bashing constraint.
+
+   Conclusion: pivot to an openslide-direct tiler. Replace `lazyslide`-based tile discovery + tissue detection + tile reading in `scripts/02_preprocess_wsi.py` with direct `openslide.OpenSlide` calls. Keep blur QC and QC reporting untouched. Downstream modules that read the zarr cache (`cfg.paths.wsi_cache`, consumed by `scripts/03_extract_features.py`) will need either a compatible cache layout or a direct-SVS code path.
 
 ## Before CHUGA external validation
 
