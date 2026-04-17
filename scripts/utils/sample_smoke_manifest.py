@@ -172,12 +172,40 @@ def main():
     parser.add_argument("--min-tss", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--mpp-audit-csv", type=Path, default=None,
+        help="Optional CSV produced by scripts/utils/audit_slide_mpp.py; "
+             "when provided, slides with has_valid_mpp=False are dropped "
+             "from the GDC manifest before stratified sampling.",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     gdc = pd.read_csv(args.gdc_manifest, sep="\t")
+    # Optional MPP filter. Applied BEFORE stratification so the retained
+    # prevalence and TSS coverage reflect only the slides we can actually
+    # process downstream.
+    if args.mpp_audit_csv is not None:
+        audit = pd.read_csv(args.mpp_audit_csv)
+        if "has_valid_mpp" not in audit.columns or "filename" not in audit.columns:
+            raise ValueError(
+                f"--mpp-audit-csv {args.mpp_audit_csv} must have columns "
+                f"'filename' and 'has_valid_mpp' (produced by audit_slide_mpp.py)."
+            )
+        valid_filenames = set(
+            audit.loc[audit["has_valid_mpp"].astype(bool), "filename"]
+                 .dropna().astype(str)
+        )
+        before = len(gdc)
+        gdc = gdc[gdc["filename"].astype(str).isin(valid_filenames)].reset_index(drop=True)
+        logger.info(
+            "MPP filter applied: %d slides excluded before stratification "
+            "(%d retained from %d total)",
+            before - len(gdc), len(gdc), before,
+        )
+
     # Accept either a labels.parquet (post-01_derive_labels) or the raw IAB TSV
     # (pre-pipeline). The TSV is one row per id_sample; aggregate to one row
     # per patient via OR on gec_score >= 1.
