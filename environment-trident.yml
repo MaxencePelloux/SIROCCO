@@ -1,0 +1,25 @@
+# conda env recipe for the Trident dispatcher env used by
+# scripts/02_extract_features_trident.py.
+#
+# This env is intentionally kept separate from the main `sirocco` env because
+# Trident pins timm==0.9.16, which conflicts with the timm version in sirocco
+# (1.0.26). The sirocco env must remain untouched.
+#
+# Trident install lives at external/trident/ (gitignored). Upstream is pinned
+# via a local commit SHA — see TECH_DEBT.md B20 for the upgrade protocol.
+#
+# Reproduce with:
+#   conda env create -f environment-trident.yml
+#   cd external/trident && pip install -e .
+#   pip install --force-reinstall torch==2.5.1 torchvision==0.20.1 \
+#       --index-url https://download.pytorch.org/whl/cu124
+#
+# See requirements-trident.txt for the exact pip-resolved package versions
+# observed on iric after the three commands above.
+
+name: sirocco-trident
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11

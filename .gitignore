@@ -32,6 +32,9 @@ gec_morphology_data/
 wsi_cache/
 features/
 
+# External third-party clones (Trident, etc.)
+external/
+
 # Expression data & labels (may contain patient identifiers)
 *.fpkm.tsv
 *_expression.tsv
