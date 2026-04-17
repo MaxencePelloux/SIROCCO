@@ -84,7 +84,8 @@ smoke: smoke-check
 	$(PY) scripts/02_extract_features_trident.py --config $(SMOKE_CONFIG) \
 	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	$(PY) scripts/04_make_splits.py --config $(SMOKE_CONFIG) \
-	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST) \
+	    splits.stratify_by=[gec_status]
 	$(PY) scripts/05_train.py --config $(SMOKE_CONFIG) --model clam --fold 0 \
 	    --override training.max_epochs=5 batch_correction.enabled=false preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	$(PY) scripts/06_evaluate.py --config $(SMOKE_CONFIG) \
