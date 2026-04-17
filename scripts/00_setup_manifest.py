@@ -120,6 +120,31 @@ def build_manifest(cfg) -> pd.DataFrame:
     svs_files = sorted(wsi_dir.rglob("*.svs"))
     logger.info(f"Found {len(svs_files)} SVS files under {wsi_dir}")
 
+    # Optional: filter the scan to a GDC-manifest allowlist. Used by the smoke
+    # run to constrain downstream modules to the stratified 10-slide subset
+    # produced by scripts/utils/sample_smoke_manifest.py.
+    allowlist_path = cfg.preprocessing.get("slide_allowlist", None)
+    if allowlist_path:
+        allow_df = pd.read_csv(allowlist_path, sep="\t")
+        if "filename" not in allow_df.columns:
+            raise ValueError(
+                f"slide_allowlist {allowlist_path} must contain a 'filename' "
+                f"column (GDC manifest TSV format)."
+            )
+        allowed = set(allow_df["filename"].dropna().astype(str))
+        before = len(svs_files)
+        svs_files = [p for p in svs_files if p.name in allowed]
+        logger.info(
+            "slide_allowlist applied: %d slides kept from %d total in wsi_dir "
+            "(allowlist: %s)",
+            len(svs_files), before, allowlist_path,
+        )
+        if not svs_files:
+            raise ValueError(
+                f"slide_allowlist {allowlist_path} yields zero intersection "
+                f"with {wsi_dir}; no SVS matching the allowed filenames."
+            )
+
     rows = []
     skipped = []
     for p in svs_files:
