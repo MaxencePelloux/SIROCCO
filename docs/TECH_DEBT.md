@@ -23,6 +23,8 @@ Items identified during development, tracked with a trigger ("when to fix") rath
 - [ ] **B6** — Add explicit parquet schema validation at the top of `make_splits`. Currently missing columns surface as cryptic KeyErrors deep inside `build_strata`. Check for `patient_id`, `gec_positive` in labels and `slide_id`, `slide_type`, `sample_type`, `stage_uicc` in manifest.
 - [ ] **B11** — Remove or implement the stale `biospecimen_tsv` reference in `scripts/00_setup_manifest.py`. The module docstring (~line 14) lists `biospecimen_tsv` as an input, but the code never loads it. Decide between implementing biospecimen merge (to carry `mmr_status`, `kras_status`, `braf_status`) or cleaning the docstring.
 - [ ] **B12** — `huggingface-hub>=1.0` deprecates the `huggingface-cli` command in favor of `hf`. No reference in the current codebase, but any external deployment / onboarding doc still saying `huggingface-cli whoami` should be updated to `hf auth whoami` before it drifts out of sync.
+- [ ] **B22** — `tumor_grade` is 100% NaN in the current GDC 2026 TCGA-COAD clinical export. If grade becomes available in a future export, no code change needed (already captured by `load_clinical`), but re-check coverage before running analyses that depend on it.
+- [ ] **B23** — `load_clinical` dedup keeps the first row arbitrarily when a patient has multiple GDC rows. Currently warn-only on `stage_uicc` divergence. For TCGA-COAD this is safe (single diagnosis per case) but could hide data issues in other cohorts (multi-diagnosis patients). Consider an explicit aggregation policy (most-advanced-stage? most-recent?) if this becomes a real issue.
 
 ## By design (not bugs)
 
