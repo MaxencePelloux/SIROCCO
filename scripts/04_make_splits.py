@@ -120,7 +120,15 @@ def make_splits(cfg) -> pd.DataFrame:
     usable = sorted(tumor_dx_patients & labeled_patients)
     labels = labels[labels["patient_id"].isin(usable)].reset_index(drop=True)
 
-    strata = build_strata(labels, manifest, cfg.splits.stratify_by)
+    stratify_by = list(cfg.splits.stratify_by)
+    if len(stratify_by) == 1 and stratify_by[0] == "gec_status":
+        logger.info(
+            "Simplified stratification: stratify_by=[gec_status] only. "
+            "This is typically used for smoke validation (small n). "
+            "Production runs should use composite stratification "
+            "[gec_status, stage_uicc] — verify this is intentional."
+        )
+    strata = build_strata(labels, manifest, stratify_by)
     # StratifiedGroupKFold: stratifies by `y`, enforces groups don't split.
     # Here groups == patient_id == one row per patient already, so groups
     # degenerate; we use it anyway for the stratification guarantee.
