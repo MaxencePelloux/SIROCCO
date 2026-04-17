@@ -121,18 +121,57 @@ def parse_slide_filename(path: Path) -> dict | None:
 
 
 def load_clinical(clinical_tsv: Path) -> pd.DataFrame:
-    """Load GDC clinical.tsv and extract the fields we care about."""
+    """Load GDC clinical.tsv (2026 prefixed-column format) and extract the
+    fields we care about.
+
+    GDC exports one row per (case × diagnosis × treatment) tuple, so the raw
+    file has several rows per patient. Columns are prefixed by category
+    (cases./diagnoses./demographic./treatments.). Missing values are encoded
+    as the literal string ``'--`` (leading apostrophe) rather than NaN.
+    """
     df = pd.read_csv(clinical_tsv, sep="\t", low_memory=False)
-    # GDC column names vary by release; adapt as needed.
     keep = {
-        "case_submitter_id": "patient_id",
-        "ajcc_pathologic_stage": "stage_uicc",
-        "tumor_grade": "grade",
-        "primary_diagnosis": "histology",
+        "cases.submitter_id": "patient_id",
+        "diagnoses.ajcc_pathologic_stage": "stage_uicc",
+        "diagnoses.tumor_grade": "grade",
+        "diagnoses.primary_diagnosis": "histology",
+        "demographic.vital_status": "vital_status",
+        "diagnoses.days_to_death": "days_to_death",
+        "diagnoses.days_to_last_follow_up": "days_to_last_follow_up",
     }
     available = {src: dst for src, dst in keep.items() if src in df.columns}
-    out = df[list(available)].rename(columns=available).drop_duplicates("patient_id")
-    return out
+    out = df[list(available)].rename(columns=available)
+    # Normalize the GDC missing-value sentinel "'--" → pandas NA.
+    out = out.replace("'--", pd.NA)
+
+    # Audit: some columns may be systematically empty in this GDC export.
+    # Warn explicitly so downstream QC and manuscript methods are aware.
+    for col in ["grade", "stage_uicc", "vital_status"]:
+        if col in out.columns and out[col].isna().all():
+            logger.warning(
+                "Clinical column '%s' is 100%% NaN in this export — "
+                "downstream analysis cannot rely on it.", col,
+            )
+
+    # Before deduplicating, warn about patients with divergent stage values
+    # across their multiple GDC rows. Should not happen for TCGA-COAD (one
+    # diagnosis per case) but worth surfacing if it ever does — the dedup
+    # keep='first' silently picks one otherwise.
+    if "stage_uicc" in out.columns:
+        stage_divergence = (
+            out.dropna(subset=["stage_uicc"])
+            .groupby("patient_id")["stage_uicc"]
+            .nunique()
+        )
+        divergent = stage_divergence[stage_divergence > 1]
+        if len(divergent) > 0:
+            logger.warning(
+                "%d patients have divergent stage_uicc across clinical.tsv "
+                "rows. Keeping first row silently. Patients (first 5): %s",
+                len(divergent), divergent.index.tolist()[:5],
+            )
+
+    return out.drop_duplicates("patient_id")
 
 
 def build_manifest(cfg) -> tuple[pd.DataFrame, dict]:
