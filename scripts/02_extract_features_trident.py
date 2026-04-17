@@ -35,11 +35,13 @@ import argparse
 import csv
 import json
 import logging
+import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+import pandas as pd
 from omegaconf import OmegaConf
 
 logger = logging.getLogger(__name__)
@@ -77,23 +79,57 @@ def trident_commit_sha(clone_dir: Path) -> str:
         return f"unknown ({type(e).__name__}: {e})"
 
 
-def _write_limit_csv(wsi_dir: Path, limit: int) -> Path:
-    """Build a temp Trident CSV listing the first `limit` SVS found under wsi_dir.
+def _resolve_slide_paths(
+    cfg, wsi_dir: Path, limit: int | None,
+) -> list[Path]:
+    """Return the SVS paths to process.
 
-    TODO: --limit uses alphabetical order, which ignores the TSS × GEC
-    stratification produced by sample_smoke_manifest.py. Replace with
-    --slide_list pointing to a gdc_manifest_smoke.txt-derived CSV (see Phase C).
-    Tracked as B16 in docs/TECH_DEBT.md.
+    Priority: slide_allowlist (config) > --limit (CLI) > None (Trident scans wsi_dir).
     """
-    svs_files = sorted(wsi_dir.rglob("*.svs"), key=lambda p: p.name)
-    if len(svs_files) < limit:
-        raise ValueError(
-            f"--limit {limit} requested but only {len(svs_files)} SVS found "
-            f"under {wsi_dir}"
+    allowlist_path = cfg.preprocessing.get("slide_allowlist", None)
+    if allowlist_path:
+        allow_df = pd.read_csv(allowlist_path, sep="\t")
+        if "filename" not in allow_df.columns:
+            raise ValueError(
+                f"slide_allowlist {allowlist_path} must contain a 'filename' "
+                f"column (GDC manifest TSV format)."
+            )
+        allowed = set(allow_df["filename"].dropna().astype(str))
+        all_svs = sorted(wsi_dir.rglob("*.svs"))
+        selected = [p for p in all_svs if p.name in allowed]
+        if not selected:
+            raise ValueError(
+                f"slide_allowlist {allowlist_path} yields zero intersection "
+                f"with {wsi_dir}."
+            )
+        logger.info(
+            "slide_allowlist: %d slides selected from %d in wsi_dir (allowlist: %s)",
+            len(selected), len(all_svs), allowlist_path,
         )
-    selected = svs_files[:limit]
+        return selected
+    if limit is not None:
+        # TODO: --limit uses alphabetical order, which ignores the TSS x GEC
+        # stratification produced by sample_smoke_manifest.py. Prefer
+        # slide_allowlist for smoke and CI workflows. Tracked as B16 in
+        # docs/TECH_DEBT.md.
+        svs_files = sorted(wsi_dir.rglob("*.svs"), key=lambda p: p.name)
+        if len(svs_files) < limit:
+            raise ValueError(
+                f"--limit {limit} requested but only {len(svs_files)} SVS "
+                f"found under {wsi_dir}"
+            )
+        selected = svs_files[:limit]
+        logger.info(
+            "--limit %d: %d alphabetical slides selected", limit, len(selected),
+        )
+        return selected
+    return []  # empty sentinel; run_trident lets Trident scan wsi_dir itself.
+
+
+def _write_trident_csv(selected: list[Path], wsi_dir: Path) -> Path:
+    """Write a temp CSV (column 'wsi') from a resolved SVS path list."""
     fd, csv_path_str = tempfile.mkstemp(
-        prefix=f"trident_limit_{int(time.time())}_", suffix=".csv"
+        prefix=f"trident_selection_{int(time.time())}_", suffix=".csv"
     )
     csv_path = Path(csv_path_str)
     with csv_path.open("w", newline="") as f:
@@ -101,15 +137,7 @@ def _write_limit_csv(wsi_dir: Path, limit: int) -> Path:
         writer.writerow(["wsi"])
         for svs in selected:
             writer.writerow([str(svs.relative_to(wsi_dir))])
-    # Close the low-level fd opened by mkstemp; .open above handled its own.
-    import os
     os.close(fd)
-    logger.info(
-        "Trident wrapper: limit=%d, %d slides selected (alphabetical by filename)",
-        limit, len(selected),
-    )
-    for svs in selected:
-        logger.info("  selected: %s", svs.name)
     return csv_path
 
 
@@ -144,11 +172,16 @@ def run_trident(cfg, limit: int | None = None) -> Path:
         "--patch_encoder", encoder,
         "--search_nested",
     ]
-    if limit is not None:
-        csv_path = _write_limit_csv(wsi_dir, limit)
+    selected = _resolve_slide_paths(cfg, wsi_dir, limit)
+    if selected:
+        csv_path = _write_trident_csv(selected, wsi_dir)
         cmd.extend(["--custom_list_of_wsis", str(csv_path)])
+        for svs in selected:
+            logger.info("  selected: %s", svs.name)
     else:
-        logger.info("Trident wrapper: no --limit, scanning full %s", wsi_dir)
+        logger.info(
+            "Trident wrapper: no allowlist/limit, scanning full %s", wsi_dir,
+        )
     logger.info("Running Trident: %s", " ".join(cmd))
     t0 = time.time()
     subprocess.run(cmd, check=True)
