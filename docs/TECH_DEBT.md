@@ -8,20 +8,7 @@ Items identified during development, tracked with a trigger ("when to fix") rath
 - [ ] **B5** — Audit dropped patients in `make_splits`. Add `metrics["dropped_patients"] = {"only_in_labels": N, "only_in_manifest": M, "excluded_by_slide_type": K, "excluded_by_sample_type": L}` to the QC output so that patient exclusions are traceable post-hoc.
 - [ ] **B15** — `run_qc` in `02_preprocess_wsi.py` crashes with `KeyError: 'n_tiles'` when all slides fail (empty summaries list after filtering `error` entries). Fixed by guarding the empty case; the same pattern should be audited across all `run_qc` functions in other modules for robustness to degenerate inputs.
 - [ ] **B16** — `make smoke` uses `--limit 10` which picks the first 10 alphabetical DX tumor slides found in the manifest, ignoring the stratified selection produced by `scripts/utils/sample_smoke_manifest.py`. When the full cohort download runs in parallel, the smoke no longer exercises the intended TSS × GEC stratification. Adapt smoke target to accept a slide_id allowlist derived from `gdc_manifest_smoke.txt`.
-- [ ] **B17 (BLOCKING for full TCGA-COAD run)** — `lazyslide 0.10.1` does not apply `target_mpp` during tiling: warnings "mpp is not available, use level X" appear for every slide, and tiles are extracted at the native pyramid level 0 (typically 0.25 MPP = 40x) instead of the configured `target_mpp: 0.5` (20x equivalent).
-
-   Our code reads MPP correctly via `wsi.properties.mpp`, but lazyslide's internal tiling (`_tissue.py:259`, `core.py:643`) uses a separate state that is not populated by `open_wsi`.
-
-   Impact:
-   - Intra-study coherence: preserved (all slides fall back to level 0, same effective MPP within TCGA-COAD).
-   - Cross-cohort coherence: BROKEN if CHUGA validation uses a scanner with different native MPP (e.g., Hamamatsu at 0.23 vs Aperio at 0.25). Feature comparability would be compromised.
-
-   Must fix before full training run. Options:
-   1. Upstream fix in lazyslide 0.10.2+ (preferred, monitor releases).
-   2. Workaround: bypass lazyslide tiling, implement custom tiler reading MPP via openslide directly.
-   3. Pin lazyslide to 0.9.x if 0.9.x applied target_mpp correctly (to verify).
-
-   Currently accepted for smoke validation (infrastructure only, not for methodological results).
+- [x] **B17 (CLOSED)** — `lazyslide 0.10.1` did not apply `target_mpp` during tiling; every slide fell back to level 0 native MPP (~0.25) instead of the configured 0.5. Resolved by replacing modules 02+03 with a Trident dispatcher (see `scripts/02_extract_features_trident.py`). Trident honors `--mag` correctly: the per-slide h5 `patches` attrs include `patch_size_level0` scaled relative to `level0_magnification`, confirming the target resolution is respected. Cross-cohort coherence on CHUGA (different scanner) now relies on Trident's MPP handling, not our code.
 - [x] **B19 (CLOSED, misdiagnosis)** — Downgrading `lazyslide` to 0.9.5 did not resolve the `'WSIData' object has no attribute 'sdata'` error, and the initial reading blamed a `wsidata` API regression. A source-level scan across `wsidata` 0.1.0–0.10.1 and `lazyslide` 0.8–0.10.1 showed that the `.sdata` attribute existed only in `wsidata 0.1.0`, and no shipped `lazyslide` version references it. The original code in `scripts/02_preprocess_wsi.py:84` was simply wrong — `wsi.sdata["tiles"]` was never a valid API. The correct accessor is `wsi.shapes["tiles"]`. Fixed on `lazyslide 0.10.1` with the `>=0.8,<1.0` soft cap restored. No pivot to an openslide-direct tiler needed.
 
 ## Before CHUGA external validation
@@ -40,3 +27,12 @@ Items identified during development, tracked with a trigger ("when to fix") rath
 ## By design (not bugs)
 
 - **B10** — Filter `slide_type == 'DX' AND sample_type == 'tumor'` hardcoded in `make_splits`. Intentional (TS/BS slides excluded per CLAUDE.md principle), but not configurable. If future projects need a different filter, make this a config parameter.
+
+## Trident integration
+
+- [ ] **B20 (upgrade protocol)** — The Trident clone at `external/trident/` is pinned to a specific upstream commit and gitignored. The install step (`pip install -e external/trident`) + `torch==2.5.1+cu124` force-reinstall is documented in `docs/DEPLOYMENT.md`.
+
+   **Current pinned SHA:** `78d7002f1f8087edb8f18a067be92897b4ac0e8e` (observed 2026-04-17).
+
+   To upgrade: `cd external/trident && git pull`, rerun the smoke end-to-end, confirm the per-slide h5 schema is unchanged (`features` (N, 1536) float32, `coords` (N, 2) int64, attrs including `level0_magnification`/`target_magnification`/`patch_size_level0`), update this SHA and `requirements-trident.txt`.
+- [ ] **B21 (degenerate slides)** — Some TCGA-COAD SVS lack MPP metadata. Observed on `TCGA-AA-3488-01Z-00-DX1` (~8 MB, 10000×7918, 2 levels) and `TCGA-AA-3489-01Z-00-DX1` (~7.6 MB, 8711×10000, 2 levels). Trident correctly refuses these with a loud `ValueError` from `OpenSlideWSI._fetch_mpp`. Before a full TCGA-COAD run, audit all 459 slides for MPP availability (reuse the probe in `tests/` or write a one-shot `scripts/utils/audit_slide_mpp.py`) and filter `gdc_manifest_full.txt` to drop slides without MPP, or supply them via `--custom_list_of_wsis` with explicit MPP if we believe the data is otherwise salvageable.
