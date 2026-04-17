@@ -25,6 +25,7 @@ FOLDS := 0 1 2 3 4
 SMOKE_DURABLE := /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology
 SMOKE_SCRATCH := /export/home/scratch/pellouxp/gec_morphology
 SMOKE_RESULTS := /u/trinhvq/Documents/maxencepelloux/SIROCCO/results
+SMOKE_ALLOWLIST := $(SMOKE_DURABLE)/gdc_manifest_smoke.txt
 
 .PHONY: manifest labels preprocess features batch-correction splits train-all evaluate pipeline test clean \
         smoke smoke-check smoke-clean
@@ -76,13 +77,18 @@ smoke-check:
 	$(PY) -c "from omegaconf import OmegaConf; cfg = OmegaConf.load('$(SMOKE_CONFIG)'); print('smoke CONFIG=$(SMOKE_CONFIG) root=' + cfg.paths.root)"
 
 smoke: smoke-check
-	$(PY) scripts/00_setup_manifest.py --config $(SMOKE_CONFIG)
-	$(PY) scripts/01_derive_labels.py --config $(SMOKE_CONFIG) --override labels.source=mock
-	$(PY) scripts/02_extract_features_trident.py --config $(SMOKE_CONFIG) --limit 10
-	$(PY) scripts/04_make_splits.py --config $(SMOKE_CONFIG)
+	$(PY) scripts/00_setup_manifest.py --config $(SMOKE_CONFIG) \
+	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	$(PY) scripts/01_derive_labels.py --config $(SMOKE_CONFIG) \
+	    --override labels.source=mock preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	$(PY) scripts/02_extract_features_trident.py --config $(SMOKE_CONFIG) \
+	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	$(PY) scripts/04_make_splits.py --config $(SMOKE_CONFIG) \
+	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	$(PY) scripts/05_train.py --config $(SMOKE_CONFIG) --model clam --fold 0 \
-	    --override training.max_epochs=5 batch_correction.enabled=false
-	$(PY) scripts/06_evaluate.py --config $(SMOKE_CONFIG)
+	    --override training.max_epochs=5 batch_correction.enabled=false preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	$(PY) scripts/06_evaluate.py --config $(SMOKE_CONFIG) \
+	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	@echo "=== smoke done ==="
 
 # Explicit, idempotent removal of smoke outputs. No rm -rf on user-home roots.
