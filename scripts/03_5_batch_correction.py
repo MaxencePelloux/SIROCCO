@@ -98,9 +98,17 @@ def load_slide_embeddings(
         if not h5.exists():
             raise FileNotFoundError(f"Missing feature file for {sid}: {h5}")
         with h5py.File(h5, "r") as f:
-            emb = f["embeddings"][...]
+            # Trident writes "features"; legacy module-03 wrote "embeddings".
+            key = "features" if "features" in f else "embeddings"
+            emb = f[key][...]
             coords = f["coords"][...]
-            tile_idx = f["tile_idx"][...]
+            # tile_idx is a legacy module-03 field; Trident does not produce
+            # it. Synthesize as arange(N) when absent so the metadata slot
+            # is always populated for downstream consumers.
+            if "tile_idx" in f:
+                tile_idx = f["tile_idx"][...]
+            else:
+                tile_idx = np.arange(len(emb), dtype=np.int32)
             attrs = {k: f.attrs[k] for k in f.attrs.keys()}
         per_slide_emb.append(np.asarray(emb, dtype=np.float32))
         per_slide_meta.append({
@@ -124,8 +132,10 @@ def write_corrected_slide(
     out_path = out_dir / f"{meta['slide_id']}.h5"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with h5py.File(out_path, "w") as f:
+        # Write under "features" (Trident-aligned convention). Downstream
+        # readers (dataset.py) accept either "features" or "embeddings".
         f.create_dataset(
-            "embeddings", data=corrected_emb.astype(np.float32),
+            "features", data=corrected_emb.astype(np.float32),
             compression="gzip", compression_opts=4,
         )
         f.create_dataset(
