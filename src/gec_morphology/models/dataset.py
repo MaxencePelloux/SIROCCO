@@ -44,7 +44,11 @@ class SlideFeaturesDataset(Dataset):
         patient_id = slide_id[:12]  # TCGA convention
         path = self.features_dir / f"{slide_id}.h5"
         with h5py.File(path, "r") as f:
-            embeddings = f["embeddings"][:]
+            # Trident writes the main tensor under "features"; legacy
+            # module-03 wrote it under "embeddings". Accept either so
+            # existing artifacts remain readable during migration.
+            key = "features" if "features" in f else "embeddings"
+            embeddings = f[key][:]
             coords = f["coords"][:]
 
         # Optional tile subsampling for memory-constrained training
