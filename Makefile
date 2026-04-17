@@ -78,7 +78,7 @@ smoke-check:
 smoke: smoke-check
 	$(PY) scripts/00_setup_manifest.py --config $(SMOKE_CONFIG)
 	$(PY) scripts/01_derive_labels.py --config $(SMOKE_CONFIG) --override labels.source=mock
-	$(PY) scripts/02_extract_features_trident.py --config $(SMOKE_CONFIG)
+	$(PY) scripts/02_extract_features_trident.py --config $(SMOKE_CONFIG) --limit 10
 	$(PY) scripts/04_make_splits.py --config $(SMOKE_CONFIG)
 	$(PY) scripts/05_train.py --config $(SMOKE_CONFIG) --model clam --fold 0 \
 	    --override training.max_epochs=5 batch_correction.enabled=false

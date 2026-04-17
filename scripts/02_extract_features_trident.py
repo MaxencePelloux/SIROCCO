@@ -32,9 +32,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -75,7 +77,43 @@ def trident_commit_sha(clone_dir: Path) -> str:
         return f"unknown ({type(e).__name__}: {e})"
 
 
-def run_trident(cfg) -> Path:
+def _write_limit_csv(wsi_dir: Path, limit: int) -> Path:
+    """Build a temp Trident CSV listing the first `limit` SVS found under wsi_dir.
+
+    TODO: --limit uses alphabetical order, which ignores the TSS × GEC
+    stratification produced by sample_smoke_manifest.py. Replace with
+    --slide_list pointing to a gdc_manifest_smoke.txt-derived CSV (see Phase C).
+    Tracked as B16 in docs/TECH_DEBT.md.
+    """
+    svs_files = sorted(wsi_dir.rglob("*.svs"), key=lambda p: p.name)
+    if len(svs_files) < limit:
+        raise ValueError(
+            f"--limit {limit} requested but only {len(svs_files)} SVS found "
+            f"under {wsi_dir}"
+        )
+    selected = svs_files[:limit]
+    fd, csv_path_str = tempfile.mkstemp(
+        prefix=f"trident_limit_{int(time.time())}_", suffix=".csv"
+    )
+    csv_path = Path(csv_path_str)
+    with csv_path.open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["wsi"])
+        for svs in selected:
+            writer.writerow([str(svs.relative_to(wsi_dir))])
+    # Close the low-level fd opened by mkstemp; .open above handled its own.
+    import os
+    os.close(fd)
+    logger.info(
+        "Trident wrapper: limit=%d, %d slides selected (alphabetical by filename)",
+        limit, len(selected),
+    )
+    for svs in selected:
+        logger.info("  selected: %s", svs.name)
+    return csv_path
+
+
+def run_trident(cfg, limit: int | None = None) -> Path:
     """Invoke Trident via conda run; return the per-encoder features dir."""
     repo_root = Path(__file__).resolve().parent.parent
     trident_clone = repo_root / TRIDENT_CLONE
@@ -92,18 +130,25 @@ def run_trident(cfg) -> Path:
     encoder = ENCODER_MAP.get(cfg.features.model, cfg.features.model)
     mag = mag_from_mpp(cfg.preprocessing.target_mpp)
     tile_px = cfg.preprocessing.tile_size_px
+    wsi_dir = Path(cfg.paths.wsi_dir)
 
     cmd = [
         "conda", "run", "-n", TRIDENT_ENV, "--no-capture-output",
         "python", str(entry),
         "--task", "all",
-        "--wsi_dir", str(cfg.paths.wsi_dir),
+        "--wsi_dir", str(wsi_dir),
         "--job_dir", str(trident_job_dir),
         "--mag", str(mag),
         "--patch_size", str(tile_px),
         "--overlap", "0",
         "--patch_encoder", encoder,
+        "--search_nested",
     ]
+    if limit is not None:
+        csv_path = _write_limit_csv(wsi_dir, limit)
+        cmd.extend(["--custom_list_of_wsis", str(csv_path)])
+    else:
+        logger.info("Trident wrapper: no --limit, scanning full %s", wsi_dir)
     logger.info("Running Trident: %s", " ".join(cmd))
     t0 = time.time()
     subprocess.run(cmd, check=True)
@@ -182,6 +227,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--override", nargs="*", default=[])
+    parser.add_argument(
+        "--limit", type=int, default=None,
+        help="Process only the first N SVS (alphabetical by filename). "
+             "Useful for smoke runs. No limit if omitted.",
+    )
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO,
@@ -193,7 +243,7 @@ def main():
         cfg.merge_with_dotlist(args.override)
     OmegaConf.resolve(cfg)
 
-    features_dir = run_trident(cfg)
+    features_dir = run_trident(cfg, limit=args.limit)
     link_features(features_dir, Path(cfg.paths.features))
     write_qc(cfg, features_dir)
 
