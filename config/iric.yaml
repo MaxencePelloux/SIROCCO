@@ -51,6 +51,7 @@ preprocessing:
   target_mpp: 0.5                  # microns per pixel (20x-equivalent)
   tile_size_px: 256
   slide_allowlist: null            # path to a GDC manifest TSV; filters scan to listed `filename`s only (null = full scan)
+  require_valid_mpp: true          # drop slides whose openslide metadata lacks aperio.MPP / openslide.mpp-x
   tissue_detection:
     method: otsu                   # otsu | seg_model
     min_tissue_fraction: 0.5       # per tile

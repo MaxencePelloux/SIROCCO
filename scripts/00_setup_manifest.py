@@ -42,6 +42,26 @@ from omegaconf import OmegaConf
 logger = logging.getLogger(__name__)
 
 
+def _slide_has_valid_mpp(svs_path: Path) -> bool:
+    """Return True iff openslide exposes a positive MPP for the SVS."""
+    import openslide
+    try:
+        slide = openslide.OpenSlide(str(svs_path))
+    except Exception:
+        return False
+    try:
+        props = slide.properties
+        mpp_raw = props.get("aperio.MPP") or props.get("openslide.mpp-x")
+        if mpp_raw is None:
+            return False
+        try:
+            return float(mpp_raw) > 0
+        except (TypeError, ValueError):
+            return False
+    finally:
+        slide.close()
+
+
 def _dx_tumor_scope(manifest: pd.DataFrame) -> pd.Series:
     """Predicate used by the production one-slide-per-patient rule.
 
@@ -115,9 +135,14 @@ def load_clinical(clinical_tsv: Path) -> pd.DataFrame:
     return out
 
 
-def build_manifest(cfg) -> pd.DataFrame:
+def build_manifest(cfg) -> tuple[pd.DataFrame, dict]:
     wsi_dir = Path(cfg.paths.wsi_dir)
     svs_files = sorted(wsi_dir.rglob("*.svs"))
+    extra: dict = {
+        "n_svs_scanned": len(svs_files),
+        "n_mpp_excluded": 0,
+        "mpp_excluded_slide_ids": [],
+    }
     logger.info(f"Found {len(svs_files)} SVS files under {wsi_dir}")
 
     # Optional: filter the scan to a GDC-manifest allowlist. Used by the smoke
@@ -144,6 +169,28 @@ def build_manifest(cfg) -> pd.DataFrame:
                 f"slide_allowlist {allowlist_path} yields zero intersection "
                 f"with {wsi_dir}; no SVS matching the allowed filenames."
             )
+
+    # Defensive MPP filter — belt and braces against slides that the sampler
+    # or an upstream step may have let through despite missing metadata.
+    require_valid_mpp = bool(cfg.preprocessing.get("require_valid_mpp", True))
+    if require_valid_mpp:
+        kept: list[Path] = []
+        excluded: list[str] = []
+        for p in svs_files:
+            if _slide_has_valid_mpp(p):
+                kept.append(p)
+            else:
+                excluded.append(p.stem.split(".")[0])
+        if excluded:
+            logger.warning(
+                "MPP filter: %d slides excluded (no aperio.MPP / "
+                "openslide.mpp-x); %d kept. Excluded slide_ids: %s",
+                len(excluded), len(kept),
+                excluded[:10] + (["..."] if len(excluded) > 10 else []),
+            )
+        svs_files = kept
+        extra["n_mpp_excluded"] = len(excluded)
+        extra["mpp_excluded_slide_ids"] = excluded
 
     rows = []
     skipped = []
@@ -175,7 +222,7 @@ def build_manifest(cfg) -> pd.DataFrame:
         if col not in manifest.columns:
             manifest[col] = pd.NA
 
-    return manifest
+    return manifest, extra
 
 
 def select_one_slide_per_patient(
@@ -290,7 +337,7 @@ def main():
         cfg.merge_with_dotlist(args.override)
     OmegaConf.resolve(cfg)
 
-    manifest_full = build_manifest(cfg)
+    manifest_full, build_extra = build_manifest(cfg)
     filtered, dropped = select_one_slide_per_patient(
         manifest_full, scope_filter=_dx_tumor_scope
     )
@@ -320,6 +367,12 @@ def main():
     # QC runs on the filtered manifest (what downstream consumes).
     metrics = run_qc(filtered)
     metrics["filter_one_slide_per_patient"] = filter_audit
+    metrics["filter_mpp"] = {
+        "require_valid_mpp": bool(cfg.preprocessing.get("require_valid_mpp", True)),
+        "n_svs_scanned": int(build_extra["n_svs_scanned"]),
+        "n_mpp_excluded": int(build_extra["n_mpp_excluded"]),
+        "excluded_slide_ids": build_extra["mpp_excluded_slide_ids"],
+    }
 
     # Write three outputs next to each other:
     #   slide_manifest.parquet       — filtered, canonical input for downstream.

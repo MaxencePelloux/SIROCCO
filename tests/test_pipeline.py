@@ -292,9 +292,12 @@ def test_manifest_allowlist_filters_scan(tmp_path):
             "wsi_dir": str(wsi_dir),
             "clinical_tsv": str(tmp_path / "nonexistent.tsv"),
         },
-        "preprocessing": {"slide_allowlist": str(allowlist_path)},
+        "preprocessing": {
+            "slide_allowlist": str(allowlist_path),
+            "require_valid_mpp": False,  # fake SVS files cannot be opened by openslide
+        },
     })
-    manifest = mod.build_manifest(cfg)
+    manifest, _ = mod.build_manifest(cfg)
     assert len(manifest) == 2
     assert set(manifest["slide_id"]) == {
         "TCGA-AA-0001-01Z-00-DX1", "TCGA-AA-0003-01Z-00-DX1",
@@ -321,10 +324,51 @@ def test_manifest_allowlist_intersection_empty_raises(tmp_path):
             "wsi_dir": str(wsi_dir),
             "clinical_tsv": str(tmp_path / "nonexistent.tsv"),
         },
-        "preprocessing": {"slide_allowlist": str(allowlist_path)},
+        "preprocessing": {
+            "slide_allowlist": str(allowlist_path),
+            "require_valid_mpp": False,
+        },
     })
     with pytest.raises(ValueError, match="zero intersection"):
         mod.build_manifest(cfg)
+
+
+def test_manifest_rejects_slides_without_mpp(tmp_path, monkeypatch):
+    """When require_valid_mpp=True, build_manifest drops slides that fail
+    the MPP check and reports them in the extra dict."""
+    from omegaconf import OmegaConf
+    mod = _import_00_setup_manifest()
+
+    wsi_dir = tmp_path / "wsi"
+    wsi_dir.mkdir()
+    slide_names = [
+        "TCGA-AA-0001-01Z-00-DX1.u1.svs",
+        "TCGA-AA-0002-01Z-00-DX1.u2.svs",
+        "TCGA-AA-0003-01Z-00-DX1.u3.svs",
+    ]
+    for name in slide_names:
+        (wsi_dir / name).write_bytes(b"")
+
+    # Patch the MPP probe at module scope: treat '0002' as invalid.
+    def fake_mpp_check(path):
+        return "0002" not in path.name
+    monkeypatch.setattr(mod, "_slide_has_valid_mpp", fake_mpp_check)
+
+    cfg = OmegaConf.create({
+        "paths": {
+            "wsi_dir": str(wsi_dir),
+            "clinical_tsv": str(tmp_path / "nonexistent.tsv"),
+        },
+        "preprocessing": {
+            "slide_allowlist": None,
+            "require_valid_mpp": True,
+        },
+    })
+    manifest, extra = mod.build_manifest(cfg)
+    assert len(manifest) == 2
+    assert "TCGA-AA-0002-01Z-00-DX1" not in set(manifest["slide_id"])
+    assert extra["n_mpp_excluded"] == 1
+    assert extra["mpp_excluded_slide_ids"] == ["TCGA-AA-0002-01Z-00-DX1"]
 
 
 def test_one_slide_per_patient_drops_entry_logs_patient_info():
