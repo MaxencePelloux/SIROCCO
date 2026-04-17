@@ -263,6 +263,70 @@ def test_one_slide_per_patient_prefers_dx_over_ts():
     assert len(dropped) == 3
 
 
+def test_manifest_allowlist_filters_scan(tmp_path):
+    """When slide_allowlist is set, build_manifest keeps only the listed basenames."""
+    from omegaconf import OmegaConf
+    mod = _import_00_setup_manifest()
+
+    wsi_dir = tmp_path / "wsi"
+    wsi_dir.mkdir()
+    slide_names = [
+        "TCGA-AA-0001-01Z-00-DX1.uuid1.svs",
+        "TCGA-AA-0002-01Z-00-DX1.uuid2.svs",
+        "TCGA-AA-0003-01Z-00-DX1.uuid3.svs",
+        "TCGA-AA-0004-01Z-00-DX1.uuid4.svs",
+        "TCGA-AA-0005-01Z-00-DX1.uuid5.svs",
+    ]
+    for name in slide_names:
+        (wsi_dir / name).write_bytes(b"")
+    # Allowlist keeps only slides 1 and 3 (GDC manifest TSV schema).
+    allowlist_path = tmp_path / "gdc_manifest_smoke.txt"
+    pd.DataFrame({
+        "id": ["id1", "id3"],
+        "filename": [slide_names[0], slide_names[2]],
+        "md5": ["x", "y"], "size": [0, 0], "state": ["released", "released"],
+    }).to_csv(allowlist_path, sep="\t", index=False)
+
+    cfg = OmegaConf.create({
+        "paths": {
+            "wsi_dir": str(wsi_dir),
+            "clinical_tsv": str(tmp_path / "nonexistent.tsv"),
+        },
+        "preprocessing": {"slide_allowlist": str(allowlist_path)},
+    })
+    manifest = mod.build_manifest(cfg)
+    assert len(manifest) == 2
+    assert set(manifest["slide_id"]) == {
+        "TCGA-AA-0001-01Z-00-DX1", "TCGA-AA-0003-01Z-00-DX1",
+    }
+
+
+def test_manifest_allowlist_intersection_empty_raises(tmp_path):
+    """Empty intersection between allowlist and wsi_dir must raise explicitly."""
+    from omegaconf import OmegaConf
+    mod = _import_00_setup_manifest()
+
+    wsi_dir = tmp_path / "wsi"
+    wsi_dir.mkdir()
+    (wsi_dir / "TCGA-AA-0001-01Z-00-DX1.uuid.svs").write_bytes(b"")
+    # Allowlist points to a filename not present in wsi_dir.
+    allowlist_path = tmp_path / "gdc_manifest_smoke.txt"
+    pd.DataFrame({
+        "id": ["id1"],
+        "filename": ["TCGA-ZZ-9999-01Z-00-DX1.uuid.svs"],
+    }).to_csv(allowlist_path, sep="\t", index=False)
+
+    cfg = OmegaConf.create({
+        "paths": {
+            "wsi_dir": str(wsi_dir),
+            "clinical_tsv": str(tmp_path / "nonexistent.tsv"),
+        },
+        "preprocessing": {"slide_allowlist": str(allowlist_path)},
+    })
+    with pytest.raises(ValueError, match="zero intersection"):
+        mod.build_manifest(cfg)
+
+
 def test_one_slide_per_patient_drops_entry_logs_patient_info():
     """The dropped DataFrame tags each row with patient_id and a reason."""
     mod = _import_00_setup_manifest()
