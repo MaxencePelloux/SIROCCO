@@ -26,6 +26,11 @@ SMOKE_DURABLE := /u/trinhvq/Documents/maxencepelloux/SIROCCO/data/gec_morphology
 SMOKE_SCRATCH := /export/home/scratch/pellouxp/gec_morphology
 SMOKE_RESULTS := /u/trinhvq/Documents/maxencepelloux/SIROCCO/results
 SMOKE_ALLOWLIST := $(SMOKE_DURABLE)/gdc_manifest_smoke.txt
+# Override these from the command line to switch smoke between mock (fast
+# default) and real (iab_xlsx + ComBat) workflows:
+#   make smoke SMOKE_LABELS_SOURCE=iab_xlsx SMOKE_BATCH_CORRECTION=true
+SMOKE_LABELS_SOURCE ?= mock
+SMOKE_BATCH_CORRECTION ?= false
 
 .PHONY: manifest labels preprocess features batch-correction splits train-all evaluate pipeline test clean \
         smoke smoke-check smoke-clean
@@ -80,17 +85,21 @@ smoke: smoke-check
 	$(PY) scripts/00_setup_manifest.py --config $(SMOKE_CONFIG) \
 	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	$(PY) scripts/01_derive_labels.py --config $(SMOKE_CONFIG) \
-	    --override labels.source=mock preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	    --override labels.source=$(SMOKE_LABELS_SOURCE) preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	$(PY) scripts/02_extract_features_trident.py --config $(SMOKE_CONFIG) \
 	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+ifeq ($(SMOKE_BATCH_CORRECTION),true)
+	$(PY) scripts/03_5_batch_correction.py --config $(SMOKE_CONFIG) \
+	    --override batch_correction.enabled=true preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+endif
 	$(PY) scripts/04_make_splits.py --config $(SMOKE_CONFIG) \
 	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST) \
 	    splits.stratify_by=[gec_status]
 	$(PY) scripts/05_train.py --config $(SMOKE_CONFIG) --model clam --fold 0 \
-	    --override training.max_epochs=5 batch_correction.enabled=false preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
+	    --override training.max_epochs=5 batch_correction.enabled=$(SMOKE_BATCH_CORRECTION) preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
 	$(PY) scripts/06_evaluate.py --config $(SMOKE_CONFIG) \
 	    --override preprocessing.slide_allowlist=$(SMOKE_ALLOWLIST)
-	@echo "=== smoke done ==="
+	@echo "=== smoke done (labels=$(SMOKE_LABELS_SOURCE), batch_correction=$(SMOKE_BATCH_CORRECTION)) ==="
 
 # Explicit, idempotent removal of smoke outputs. No rm -rf on user-home roots.
 smoke-clean:
