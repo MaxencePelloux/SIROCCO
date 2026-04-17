@@ -209,6 +209,54 @@ def run_trident(cfg, limit: int | None = None) -> Path:
     return features_dir
 
 
+def create_normalized_feature_links(
+    trident_features_dir: Path, normalized_dir: Path,
+) -> tuple[int, int, dict[str, str]]:
+    """Populate `normalized_dir` with {slide_id}.h5 symlinks to Trident's
+    per-slide h5 files that use the full TCGA+UUID filename stem.
+
+    The short slide_id is the substring before the first '.' in the Trident
+    filename stem, which matches the `slide_id` field parsed by module 00
+    (parse_slide_filename) — this keeps dataset.py's `features_dir / f"{slide_id}.h5"`
+    lookup valid without any downstream change.
+
+    Returns (n_normalized_links, n_orphans_cleaned, short_to_long_mapping).
+    """
+    normalized_dir.mkdir(parents=True, exist_ok=True)
+
+    # Clean orphan symlinks: targets that no longer exist (e.g. Trident cache
+    # deleted between runs). Stale short-name symlinks would silently point
+    # to nothing and break downstream at load time.
+    orphans_cleaned = 0
+    for existing in normalized_dir.iterdir():
+        if existing.is_symlink() and not existing.exists():
+            existing.unlink()
+            orphans_cleaned += 1
+
+    mapping: dict[str, str] = {}
+    for h5 in sorted(trident_features_dir.glob("*.h5")):
+        # Same short-id rule as module 00's parse_slide_filename.
+        slide_id = h5.stem.split(".")[0]
+        link_path = normalized_dir / f"{slide_id}.h5"
+        target = h5.resolve()
+        if link_path.is_symlink():
+            if link_path.resolve() != target:
+                link_path.unlink()
+                link_path.symlink_to(target)
+        elif link_path.exists():
+            raise RuntimeError(
+                f"{link_path} exists and is not a symlink; refusing to overwrite"
+            )
+        else:
+            link_path.symlink_to(target)
+        mapping[slide_id] = h5.name
+    logger.info(
+        "features_normalized: %d short->long links, %d orphans cleaned",
+        len(mapping), orphans_cleaned,
+    )
+    return len(mapping), orphans_cleaned, mapping
+
+
 def link_features(features_dir: Path, cfg_features_path: Path) -> None:
     """Point cfg.paths.features at Trident's features_{encoder} subdir."""
     cfg_features_path = Path(cfg_features_path)
@@ -230,7 +278,10 @@ def link_features(features_dir: Path, cfg_features_path: Path) -> None:
     logger.info("Linked %s -> %s", cfg_features_path, features_dir)
 
 
-def write_qc(cfg, features_dir: Path) -> dict:
+def write_qc(
+    cfg, features_dir: Path, normalized_dir: Path,
+    n_normalized: int, n_orphans: int, mapping: dict[str, str],
+) -> dict:
     repo_root = Path(__file__).resolve().parent.parent
     trident_clone = repo_root / TRIDENT_CLONE
     feat_files = sorted(features_dir.glob("*.h5"))
@@ -246,13 +297,23 @@ def write_qc(cfg, features_dir: Path) -> dict:
         "n_features_files": len(feat_files),
         "features_dir": str(features_dir),
         "features_total_bytes": int(total_size),
+        "features_normalization": {
+            "trident_source_dir": str(features_dir),
+            "normalized_dir": str(normalized_dir),
+            "n_normalized_links": int(n_normalized),
+            "n_orphan_links_cleaned": int(n_orphans),
+            "short_to_long_mapping": mapping,
+        },
     }
     qc_dir = Path(cfg.paths.logs)
     qc_dir.mkdir(parents=True, exist_ok=True)
     qc_path = qc_dir / "trident_qc.json"
     qc_path.write_text(json.dumps(metrics, indent=2, default=str))
     logger.info("QC written to %s", qc_path)
-    logger.info("QC: %s", metrics)
+    logger.info(
+        "QC summary: encoder=%s mag=%d n_files=%d normalized_links=%d",
+        encoder, metrics["mag"], metrics["n_features_files"], n_normalized,
+    )
     return metrics
 
 
@@ -277,8 +338,16 @@ def main():
     OmegaConf.resolve(cfg)
 
     features_dir = run_trident(cfg, limit=args.limit)
-    link_features(features_dir, Path(cfg.paths.features))
-    write_qc(cfg, features_dir)
+    # Trident writes per-slide h5 as `{slide_id}.{uuid}.h5`. Downstream
+    # (dataset.py) expects `{slide_id}.h5`. Materialize a normalized
+    # sibling directory of short-named symlinks and point cfg.paths.features
+    # at it so no downstream module has to change.
+    normalized_dir = Path(cfg.paths.root) / "features_normalized"
+    n_normalized, n_orphans, mapping = create_normalized_feature_links(
+        features_dir, normalized_dir,
+    )
+    link_features(normalized_dir, Path(cfg.paths.features))
+    write_qc(cfg, features_dir, normalized_dir, n_normalized, n_orphans, mapping)
 
 
 if __name__ == "__main__":
