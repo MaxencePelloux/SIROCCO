@@ -30,7 +30,8 @@
 # Pipeline-specific artifacts (per default.yaml paths)
 gec_morphology_data/
 wsi_cache/
-features/
+features*/
+trident_output/
 
 # External third-party clones (Trident, etc.)
 external/
