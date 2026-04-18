@@ -10,11 +10,12 @@ Usage:
 Contract:
     Input: models/{model}_fold{fold}/val_predictions.parquet for all combos
     Output:
-        - results/metrics.parquet (AUC, AUPRC, Brier, accuracy per fold)
-        - results/bootstrap_ci.parquet
+        - results/metrics.parquet         (AUC, AUPRC, Brier, accuracy per fold)
+        - results/bootstrap_ci.parquet    (auc_median + percentile CI per fold)
+        - results/calibration_curves.parquet (reliability-diagram points per fold)
         - results/delong_pairwise.parquet
-        - results/calibration_plots/
-        - results/attention_heatmaps/{slide_id}.png (top-K slides)
+        - results/all_predictions.parquet (raw concatenated val predictions)
+        - results/stability.json          (cross-fold AUC summary per model)
 
 QC gates:
     1. Cross-fold stability: CV of val AUC < 0.10 (coefficient of variation).
@@ -41,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 def bootstrap_auc(y_true, y_prob, n_boot=1000, alpha=0.05, seed=42):
-    """Percentile bootstrap CI for AUC."""
+    """Percentile bootstrap for AUC. Returns (median, lower, upper)."""
     rng = np.random.default_rng(seed)
     n = len(y_true)
     aucs = []
@@ -51,8 +52,45 @@ def bootstrap_auc(y_true, y_prob, n_boot=1000, alpha=0.05, seed=42):
             aucs.append(roc_auc_score(y_true[idx], y_prob[idx]))
         except ValueError:
             continue
-    return float(np.percentile(aucs, 100 * alpha / 2)), \
-           float(np.percentile(aucs, 100 * (1 - alpha / 2)))
+    if not aucs:
+        return float("nan"), float("nan"), float("nan")
+    return (
+        float(np.percentile(aucs, 50)),
+        float(np.percentile(aucs, 100 * alpha / 2)),
+        float(np.percentile(aucs, 100 * (1 - alpha / 2))),
+    )
+
+
+def calibration_curves(preds: pd.DataFrame, n_bins: int = 10) -> pd.DataFrame:
+    """Per-(model, fold) reliability-diagram points (uniform binning).
+
+    Manually bins predictions to also expose per-bin counts (sklearn's
+    calibration_curve drops empty bins and does not report counts).
+    """
+    bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
+    records = []
+    for (model, fold), sub in preds.groupby(["model", "fold"]):
+        y_true = sub["label"].to_numpy()
+        y_prob = sub["prob"].to_numpy()
+        if np.isnan(y_prob).any() or len(np.unique(y_true)) < 2:
+            continue
+        bin_idx = np.clip(np.digitize(y_prob, bin_edges[1:-1]), 0, n_bins - 1)
+        for b in range(n_bins):
+            mask = bin_idx == b
+            count = int(mask.sum())
+            if count == 0:
+                continue
+            records.append({
+                "model": model,
+                "fold": int(fold),
+                "bin_idx": b,
+                "bin_lo": float(bin_edges[b]),
+                "bin_hi": float(bin_edges[b + 1]),
+                "mean_predicted": float(y_prob[mask].mean()),
+                "mean_true": float(y_true[mask].mean()),
+                "bin_count": count,
+            })
+    return pd.DataFrame(records)
 
 
 def delong_test(y_true, prob_a, prob_b) -> float:
@@ -89,8 +127,17 @@ def aggregate_predictions(cfg) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
 
 
-def compute_metrics(preds: pd.DataFrame, cfg) -> pd.DataFrame:
-    records = []
+def compute_metrics(preds: pd.DataFrame, cfg) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Per-(model, fold) point metrics + bootstrap CI table.
+
+    Returns:
+        metrics: AUC, AUPRC, Brier, accuracy, auc_ci_lo/hi (legacy columns).
+        boot_ci: auc_median, auc_ci_lower, auc_ci_upper, n_boot.
+
+    Both share the (model, fold) primary key. Bootstrap is computed once
+    and the median + percentile bounds are projected into each output.
+    """
+    records, boot_records = [], []
     for (model, fold), sub in preds.groupby(["model", "fold"]):
         y_true = sub["label"].to_numpy()
         y_prob = sub["prob"].to_numpy()
@@ -100,17 +147,26 @@ def compute_metrics(preds: pd.DataFrame, cfg) -> pd.DataFrame:
         auprc = average_precision_score(y_true, y_prob)
         brier = brier_score_loss(y_true, y_prob)
         acc = accuracy_score(y_true, y_prob > 0.5)
-        lo, hi = bootstrap_auc(y_true, y_prob,
-                               n_boot=cfg.evaluation.bootstrap_n,
-                               alpha=cfg.evaluation.ci_alpha,
-                               seed=cfg.project.seed)
+        median, lo, hi = bootstrap_auc(
+            y_true, y_prob,
+            n_boot=cfg.evaluation.bootstrap_n,
+            alpha=cfg.evaluation.ci_alpha,
+            seed=cfg.project.seed + int(fold),
+        )
         records.append({
             "model": model, "fold": fold, "n": len(sub),
             "prevalence": float(y_true.mean()),
             "auc": auc, "auc_ci_lo": lo, "auc_ci_hi": hi,
             "auprc": auprc, "brier": brier, "accuracy": acc,
         })
-    return pd.DataFrame(records)
+        boot_records.append({
+            "model": model, "fold": int(fold),
+            "n_boot": int(cfg.evaluation.bootstrap_n),
+            "auc_median": median,
+            "auc_ci_lower": lo,
+            "auc_ci_upper": hi,
+        })
+    return pd.DataFrame(records), pd.DataFrame(boot_records)
 
 
 def cross_fold_stability(metrics: pd.DataFrame) -> dict:
@@ -161,9 +217,15 @@ def main():
     results_dir = Path(cfg.paths.results); results_dir.mkdir(parents=True, exist_ok=True)
     preds.to_parquet(results_dir / "all_predictions.parquet", index=False)
 
-    metrics = compute_metrics(preds, cfg)
+    metrics, boot_ci = compute_metrics(preds, cfg)
     metrics.to_parquet(results_dir / "metrics.parquet", index=False)
+    boot_ci.to_parquet(results_dir / "bootstrap_ci.parquet", index=False)
     logger.info(f"Per-fold metrics:\n{metrics.to_string(index=False)}")
+
+    calib = calibration_curves(preds, n_bins=10)
+    calib.to_parquet(results_dir / "calibration_curves.parquet", index=False)
+    logger.info(f"Calibration curves: {len(calib)} bin rows across "
+                f"{calib.groupby(['model','fold']).ngroups} (model, fold) groups")
 
     stability = cross_fold_stability(metrics)
     (results_dir / "stability.json").write_text(json.dumps(stability, indent=2))
