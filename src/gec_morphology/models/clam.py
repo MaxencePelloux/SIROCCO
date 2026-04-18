@@ -3,7 +3,7 @@ src/gec_morphology/models/clam.py
 
 CLAM/ABMIL aggregator. Minimal gated-attention MIL with optional instance-
 level auxiliary loss (CLAM-SB). Serves as the baseline against which
-2DMamba and GAT are benchmarked.
+2DMamba is benchmarked.
 
 Reference:
     Lu et al., "Data-efficient and weakly supervised computational

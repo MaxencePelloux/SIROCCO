@@ -41,8 +41,8 @@ python scripts/03_5_batch_correction.py --config config/iric.yaml \
 log "=== Module 04 — splits (composite stratification) ==="
 python scripts/04_make_splits.py --config config/iric.yaml 2>&1 | tee -a "$LOG"
 
-log "=== Module 05 — training (3 models x 5 folds) ==="
-for MODEL in clam mamba_2d gat; do
+log "=== Module 05 — training (2 models x 5 folds) ==="
+for MODEL in clam mamba_2d; do
     for FOLD in 0 1 2 3 4; do
         log "  training $MODEL fold $FOLD"
         python scripts/05_train.py --config config/iric.yaml \

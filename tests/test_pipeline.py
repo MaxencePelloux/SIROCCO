@@ -639,8 +639,9 @@ def test_clam_forward_shape(fake_bag):
     assert torch.allclose(out["attention"].sum(), torch.tensor(1.0), atol=1e-5)
 
 
+@pytest.mark.skip(reason="GAT deprecated; preserved as _legacy_gat. See docs/TECH_DEBT.md B26")
 def test_gat_forward_shape(fake_bag):
-    from gec_morphology.models.gat import GATAggregator
+    from gec_morphology.models._legacy_gat import GATAggregator
     embeddings, coords = fake_bag
     model = GATAggregator(in_dim=1536, n_outputs=1, tile_size=256)
     out = model(embeddings, coords)
@@ -648,8 +649,9 @@ def test_gat_forward_shape(fake_bag):
     assert out["n_edges"] > 0
 
 
+@pytest.mark.skip(reason="GAT deprecated; preserved as _legacy_gat. See docs/TECH_DEBT.md B26")
 def test_gat_edges_are_spatially_local():
-    from gec_morphology.models.gat import build_spatial_edges
+    from gec_morphology.models._legacy_gat import build_spatial_edges
     # 3x3 grid of tiles at 256px stride
     coords = torch.tensor([[i * 256, j * 256] for i in range(3) for j in range(3)])
     edges = build_spatial_edges(coords, tile_size=256, radius=1.5)

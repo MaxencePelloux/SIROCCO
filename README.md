@@ -2,7 +2,7 @@
 
 **Predicting the GEC ectopic-expression signature in colon cancer from H&E whole-slide images**
 
-A computational pathology pipeline that benchmarks three deep-learning aggregators (CLAM, 2DMamba, GAT) for predicting the GEC prognostic signature — a four-gene panel (ERFE, HOXC6, LAMP5, ULBP2) whose ectopic activation stratifies colon cancer survival — directly from H&E morphology, without requiring transcriptomic assays.
+A computational pathology pipeline that benchmarks two deep-learning aggregators (CLAM, 2DMamba) for predicting the GEC prognostic signature — a four-gene panel (ERFE, HOXC6, LAMP5, ULBP2) whose ectopic activation stratifies colon cancer survival — directly from H&E morphology, without requiring transcriptomic assays.
 
 ## Motivation
 
@@ -21,11 +21,12 @@ The pipeline is deliberately modular. Each of the seven stages has a single scri
 
 ### Aggregator benchmark
 
-Three architectures are compared on the same tile embeddings:
+Two architectures are compared on the same tile embeddings:
 
 - **CLAM** — gated attention multiple-instance learning. Established baseline.
 - **2DMamba** — state-space model preserving 2D spatial structure across WSI patches (Zhang et al., CVPR 2025).
-- **GAT** — graph attention network on the spatial tile neighborhood, inductive bias for tumor-microenvironment interactions.
+
+A graph-attention aggregator (GAT) was also implemented (`src/gec_morphology/models/_legacy_gat.py`) but deprecated in this iteration — its tile-level spatial-edge design diverged from the cluster-level pattern targeted by C3PRO. See `docs/TECH_DEBT.md` (B26, B27).
 
 ### Key design decisions
 
@@ -46,7 +47,7 @@ gec_morphology/
 │       ├── dataset.py       # SlideFeaturesDataset (shared across aggregators)
 │       ├── clam.py          # CLAM / ABMIL baseline
 │       ├── mamba_2d.py      # 2DMamba wrapper (with 1D fallback)
-│       └── gat.py           # GAT with spatial edges
+│       └── _legacy_gat.py   # GAT with spatial edges (deprecated; see TECH_DEBT B26)
 ├── scripts/                 # CLI entry points, one per pipeline stage
 │   ├── 00_setup_manifest.py
 │   ├── 01_derive_labels.py

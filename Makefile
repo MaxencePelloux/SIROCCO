@@ -18,7 +18,7 @@
 CONFIG ?= config/tcga_coad.yaml
 SMOKE_CONFIG ?= config/iric.yaml
 PY ?= python
-MODELS := clam mamba_2d gat
+MODELS := clam mamba_2d
 FOLDS := 0 1 2 3 4
 
 # Absolute paths for smoke-clean target (iric layout).

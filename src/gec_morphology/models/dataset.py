@@ -1,8 +1,8 @@
 """
 src/gec_morphology/models/dataset.py
 
-Shared SlideFeaturesDataset used by all three aggregation models
-(CLAM, 2DMamba, GAT). Loads per-slide HDF5 and returns bags of tile
+Shared SlideFeaturesDataset used by all aggregation models
+(CLAM, 2DMamba). Loads per-slide HDF5 and returns bags of tile
 embeddings.
 """
 from __future__ import annotations

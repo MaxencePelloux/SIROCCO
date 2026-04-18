@@ -1,15 +1,15 @@
 """
 scripts/05_train.py
 
-Model-agnostic training driver. Trains one of {clam, mamba_2d, gat}
+Model-agnostic training driver. Trains one of {clam, mamba_2d}
 for a specified fold of cross-validation.
 
 Usage:
     python scripts/05_train.py --config config/tcga_coad.yaml \
         --model clam --fold 0
 
-    # Train all 3 models × 5 folds:
-    for model in clam mamba_2d gat; do
+    # Train both models × 5 folds:
+    for model in clam mamba_2d; do
       for fold in 0 1 2 3 4; do
         python scripts/05_train.py --config config/tcga_coad.yaml \
             --model $model --fold $fold
@@ -58,7 +58,6 @@ def set_seed(seed: int):
 def build_model(name: str, cfg):
     from gec_morphology.models.clam import CLAM
     from gec_morphology.models.mamba_2d import Mamba2DAggregator
-    from gec_morphology.models.gat import GATAggregator
 
     endpoint = cfg.training.primary_endpoint
     n_outputs = 4 if endpoint == "gec_multitask" else 1
@@ -69,10 +68,6 @@ def build_model(name: str, cfg):
         return Mamba2DAggregator(in_dim=cfg.features.embedding_dim,
                                  n_outputs=n_outputs,
                                  tile_size=cfg.preprocessing.tile_size_px)
-    if name == "gat":
-        return GATAggregator(in_dim=cfg.features.embedding_dim,
-                             n_outputs=n_outputs,
-                             tile_size=cfg.preprocessing.tile_size_px)
     raise ValueError(f"Unknown model: {name}")
 
 
@@ -239,7 +234,7 @@ def train_one_fold(cfg, model_name: str, fold: int):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--model", choices=["clam", "mamba_2d", "gat"], required=True)
+    parser.add_argument("--model", choices=["clam", "mamba_2d"], required=True)
     parser.add_argument("--fold", type=int, required=True)
     parser.add_argument("--override", nargs="*", default=[])
     args = parser.parse_args()
