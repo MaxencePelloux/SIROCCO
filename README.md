@@ -31,7 +31,7 @@ A graph-attention aggregator (GAT) was also implemented (`src/gec_morphology/mod
 ### Key design decisions
 
 - **Foundation model**: UNI2-h (MahmoodLab). 1536-dim embeddings, pathology-pretrained.
-- **Preprocessing**: [LazySlide](https://github.com/rendeirolab/LazySlide) for tissue segmentation, tiling, feature extraction — scverse-native, interoperable with AnnData workflows.
+- **Preprocessing & feature extraction**: [Trident](https://github.com/mahmoodlab/TRIDENT) (Mahmood Lab) — single dispatcher running tissue segmentation, fixed-MPP tiling, and UNI2-h embedding extraction in one pass. Pinned to a reproducible upstream SHA in a dedicated conda env (see `docs/DEPLOYMENT.md` and `docs/TECH_DEBT.md` B20).
 - **Batch-effect mitigation**: Macenko stain normalization + ComBat harmonization on embeddings, with explicit tissue-source-site audit (before/after TSS-prediction AUC).
 - **Cross-validation**: patient-level stratified 5-fold, stratified on GEC status × stage UICC.
 - **External validation**: CHUGA retrospective cohort (RT-qPCR labels, independent scanner) as held-out test set.
@@ -98,6 +98,8 @@ make train-all CONFIG=config/tcga_coad.yaml
 make evaluate CONFIG=config/tcga_coad.yaml
 ```
 
+For full install and run instructions (dual conda envs, Trident setup, HuggingFace auth, smoke + full run), see `docs/DEPLOYMENT.md`.
+
 See `QC_AND_COMPUTE.md` for compute budgeting and `CLAUDE.md` for development workflow guidance.
 
 ## Data
@@ -126,7 +128,7 @@ The GEC signature thresholds are derived via the `ectopy` m2sd rule (mean + 2·S
 - HuggingFace account with access to `MahmoodLab/UNI2-h` (set `HF_TOKEN`)
 - ~500 GB disk for TCGA-COAD WSIs + feature cache
 
-Key dependencies: `lazyslide ≥ 0.8`, `torch ≥ 2.2`, `timm ≥ 0.9`, `h5py`, `omegaconf`, `scikit-learn`, `scipy`.
+Two conda envs are used: `sirocco` (main pipeline) and `sirocco-trident` (Trident dispatcher). Key pins: `torch == 2.5.1+cu124`, `timm == 0.9.16` (Trident env) / `timm ≥ 1.0` (main env), plus `h5py`, `omegaconf`, `scikit-learn`, `scipy`. Full setup in `docs/DEPLOYMENT.md`.
 
 ## Methodology references
 
@@ -134,8 +136,9 @@ Key dependencies: `lazyslide ≥ 0.8`, `torch ≥ 2.2`, `timm ≥ 0.9`, `h5py`, 
 - Rousseaux S et al. *Ectopic activation of germline and placental genes identifies aggressive metastasis-prone lung cancers.* Sci Transl Med 2013.
 - Lu MY et al. *Data-efficient and weakly supervised computational pathology on whole-slide images.* Nat Biomed Eng 2021. (CLAM)
 - Zhang J, Nguyen AT, Han X, Trinh VQH et al. *2DMamba: Efficient State Space Model for Image Representation with Applications on Giga-Pixel Whole Slide Image Classification.* CVPR 2025.
-- Zheng Y, Rendeiro AF et al. *LazySlide: accessible and interoperable whole-slide image analysis.* Nat Methods 2026.
+- Zhang A, Jaume G, Vaidya A, Ding T, Mahmood F. *Accelerating Data Processing and Benchmarking of AI Models for Pathology.* arXiv:2502.06750 (2025). (Trident)
 - Chen RJ et al. *UNI: Towards a general-purpose foundation model for computational pathology.* Nat Med 2024.
+- Johnson WE, Li C, Rabinovic A. *Adjusting batch effects in microarray expression data using empirical Bayes methods.* Biostatistics 2007;8(1):118-127. doi:10.1093/biostatistics/kxj037 (ComBat).
 - Howard FM et al. *The impact of digital histopathology batch effect on deep learning model accuracy and bias.* 2020 (batch effect evidence).
 - Murchan P et al. *Deep feature batch correction using ComBat for machine learning applications in computational pathology.* J Pathol Inform 2024.
 
@@ -145,7 +148,7 @@ Code: MIT. Data remain governed by their original sources (TCGA Data Use Certifi
 
 ## Citation
 
-If you use this pipeline, please cite the methodology paper (forthcoming) and the upstream tools it builds on (LazySlide, UNI2-h, 2DMamba, CLAM).
+If you use this pipeline, please cite the methodology paper (forthcoming) and the upstream tools it builds on (Trident, UNI2-h, 2DMamba, CLAM).
 
 ## Contact
 
